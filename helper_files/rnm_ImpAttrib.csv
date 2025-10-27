@@ -1,0 +1,47 @@
+Code,Flow Resistivity,Description,Notes:
+
+325,225,Athletic Field,Grass
+334,30000,Artificial Mountain,Concrete
+706,30000,Airport Runways and Taxiways,Concrete
+707,30000,Aircraft Parking Area,Concrete
+830,30000,Open Storage,Concrete
+862,30000,Vehicle Storage Area,Concrete
+863,30000,Vehicle Parking Area,Concrete
+864,650,Aircraft Storage Area,Dirt
+865,225,Ship Storage Area,Water or Dirt?
+901,650,Ground surface,Dirt
+902,650,Soil,Dirt
+906,1650,Sand/Desert,Sand
+907,1650,Sand Dunes,Sand
+908,90000,Marsh/Swamp,Water/Dirt
+909,1000000,Rice Paddies,Water
+910,30000,"Smooth, Solid Rock",Rock
+911,30000,Boulder Field/Lava,Rock ???
+912,30000,"Rocky, Rough Surface",Rock ???
+913,5000,Dry Lake,Packed Dirt
+914,90000,Mud/Tidal Flats,Water/Dirt
+915,1650,Islands,Sand ???
+930,1000000,Salt Water,Water
+931,1000000,"Salt Water, Sea State",Water
+932,1000000,"Salt Water, Sea State, Subject to Ice",Water
+933,1000000,"Salt Water, Subject to Ice",Water
+934,1000000,Salt Pans,Water
+940,1000000,Fresh Water (General),Water
+941,1000000,"Fresh Water, Sea State",Water
+942,1000000,"Fresh Water, Sea State, subject to Ice",Water
+943,1000000,"Fresh Water, Subject to Ice",Water
+950,40,Vegitation (General),???
+951,50,Orchards/Hedgerows,Trees
+952,60,Deciduous Tress,Trees
+953,60,Evergreen Trees (Including Nipa Palm and Mangrove),Trees
+954,60,Mixed Trees (Deciduous and Evergreen),Trees
+955,225,Tundra,Grass
+956,200,Vinyards,???
+960,20000,Snow/Ice Areas (General),Packed Snow
+961,20000,Permanent Snow,Packed Snow
+962,90000,"Permanent Snow,Glacier/Ice Cap",Ice
+963,90000,Pack Ice (Temporary),Ice or Water
+964,90000,Polar Ice Pack (Permanent),Ice
+965,90000,Pack Ice (Temporary),Ice or Water
+966,90000,Pack Ice (Temporary),Ice or Water
+967,90000,Pack Ice (Temporary),Ice or Water
