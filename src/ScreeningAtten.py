@@ -7,7 +7,7 @@ from scipy.spatial import ConvexHull
 from scipy.spatial.distance import euclidean
 import matplotlib.pyplot as plt
 
-def calcScreen(src, rec, study_area):
+def calcScreen(src, rec, study_area, plot_barrier=False):
 
 ##############################################################################################################
 #
@@ -25,7 +25,6 @@ def calcScreen(src, rec, study_area):
 #   Output
 #   An array with the attenuation in octave bands from 63 hs to 8,000 hz
 
-
     #freq = [63.096,125.892,251.189,501.187,1000,1995.262,3981.072,7943.282]  # More precise center frequencies
     freq = [63,125,250,500,1000,2000,4000,8000]
     lambda_vals = [340/f for f in freq]  # Wavelengths in meters (speed of sound ~343 m/s)
@@ -36,7 +35,7 @@ def calcScreen(src, rec, study_area):
         dp_flat = geodesic(src[:2],rec[:2]).meters #The total path distance along the ground
 
     dp = math.sqrt(dp_flat**2 + (src[2] - rec[2])**2) #The total path distance from the source to the receiver
-    num_samples = min(100, max(2,math.trunc(dp_flat/study_area.IMP.resolution)))  #We will take one sample per meter of path length
+    num_samples = min(100, max(2,math.trunc(dp_flat/study_area.ELV.resolution)))  #We will take one sample per meter of path length
     #num_samples = 3*max(2,math.trunc(dp/study_area.IMP.resolution)) #We will take one sample per meter of path length
 
     x_array = np.linspace(0, dp_flat, num_samples)  #An array of distances along the path
@@ -53,8 +52,9 @@ def calcScreen(src, rec, study_area):
     if LOS_broken(points_array_modified):
         screening_path_points = pathLength(points_array_modified, 0)  #This returns the screening path
 
-#        plot_screen_path(points_array, screening_path_points, src[2], rec[2])
-#        print("Line of sight is broken")
+        if plot_barrier:
+            plot_screen_path(points_array, screening_path_points, src[2], rec[2])
+            print("Line of sight is broken")
 
         Dz = caclBarrier(screening_path_points, lambda_vals)        
     else:
@@ -66,7 +66,8 @@ def calcScreen(src, rec, study_area):
         screening_path_points.append([0,y_array_modified[0]])
         screening_path_points.append([dp,y_array_modified[-1]])
 
-        #plot_profile(points_array)
+        #if plot_barrier:
+           # plot_profile(points_array_modified)
 
         Dz = [0]*len(lambda_vals)  #No barrier attenuation
 

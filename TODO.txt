@@ -1,0 +1,1 @@
+Add Siren Class to front end.

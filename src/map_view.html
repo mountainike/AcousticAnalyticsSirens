@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Embedded Siren Map</title>
+    <!-- CSS is embedded here -->
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            width: 100%;
+            overflow: hidden; /* Prevent scrollbars */
+        }
+        #map {
+            height: 100%;
+            width: 100%;
+        }
+    </style>
+    <!-- 
+        The Google Maps API script now includes the 'marker' library for AdvancedMarkerElement
+        and specifies v=weekly to always get the latest stable version.
+    -->
+    <script src="https://maps.googleapis.com/maps/api/js?key=<<<API_KEY_PLACEHOLDER>>>&callback=initMap&libraries=places,marker&v=weekly" async defer></script>
+</head>
+<body>
+    <div id="map"></div>
+
+    <!-- 
+        The QWebChannel script is required to enable communication between
+        the JavaScript in this page and the Python backend.
+    -->
+    <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+
+    <!-- Python will read map_logic.js and inject its content here, replacing this line. -->
+    <script src="map_logic.js"></script>
+
+    <!-- MOVED: Add contour controls AFTER map_logic injection -->
+    <script src="contour_controls.js"></script>
+</body>
+</html>

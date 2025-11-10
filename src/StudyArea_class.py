@@ -18,6 +18,8 @@ IMP_BASE_NAME = 'AOI_SURF'
 DRIVE_FOLDER_NAME = 'GEE_Exports'
 DEM_ASSET_ID = 'CGIAR/SRTM90_V4'
 OUTPUT_RESOLUTION_METERS = 30 
+TCC_BASE_NAME = 'AOI_TCC' # Tree Canopy Cover
+CHM_BASE_NAME = 'AOI_CHM' # Canopy Height Model
 
 class StudyArea:
     """
@@ -28,15 +30,16 @@ class StudyArea:
     # New property to hold the Rasterio dataset object
     ELV = None
     IMP = None
+    TCC = None
     
-    def __init__(self, lower_left, upper_right):
+    def __init__(self, lower_left, upper_right, calcFoliage = False):
         """Initializes the StudyArea and attempts to fetch/load the raster."""
         center_lat = (lower_left[1] + upper_right[1]) / 2 # Average latitude for centering
         center_lon = (lower_left[0] + upper_right[0]) / 2 # Average longitude for centering
         center = (center_lat, center_lon)
 
         #The default path will be changed when we move to a VM.
-        self.localPath = "C:\\Users\\Mount\\OneDrive\\Documents\\2025_webbased_modeling\\GEETest\\tiffFiles"
+        self.localPath = self._get_platform_safe_path()
         self.bucket_name = "temp_tiff_storage"
 
         #Some record keeping for the coordinates and filenames
@@ -46,30 +49,43 @@ class StudyArea:
         #ELV files names
         self.unique_elv_filename = self._create_unique_filename(lower_left, upper_right, ELV_BASE_NAME)
         self.local_elv_file_path = os.path.join(self.localPath, self.unique_elv_filename)
-        
+        self.is_elv_cached_locally = self._check_local_cache(self.local_elv_file_path)
+
+        # If not cached, fetch the data ELV
+        if not self.is_elv_cached_locally:
+            self.is_elv_cached_locally = self._fetch_and_cache_elv_raster()
+
         #IMP files names
         self.unique_imp_filename = self._create_unique_filename(lower_left, upper_right, IMP_BASE_NAME)
         self.local_imp_file_path = os.path.join(self.localPath, self.unique_imp_filename)
-
-        #We are going to short circuit this and test specific files
-    #    self.local_elv_file_path = 'C:/Users/Mount/OneDrive/Documents/2025_webbased_modeling/TestCases/Z_T11_Building_Local_10x.tif'
-    #    self.local_imp_file_path = 'C:/Users/Mount/OneDrive/Documents/2025_webbased_modeling/TestCases/G_T11_Uniform0p5_Local.tif'
-        #Check if the files are already cached locally
-        self.is_elv_cached_locally = self._check_local_cache(self.local_elv_file_path)
         self.is_imp_cached_locally = self._check_local_cache(self.local_imp_file_path)        
+
+         # If not cached, fetch the data IMP
+        if not self.is_imp_cached_locally:
+            self.is_imp_cached_locally = self._fetch_and_cache_imp_raster()
+
+        if calcFoliage:
+            # Filename construction for TCC (Tree Canopy Cover)
+            self.unique_tcc_filename = self._create_unique_filename(lower_left, upper_right, TCC_BASE_NAME)
+            self.local_tcc_file_path = os.path.join(self.localPath, self.unique_tcc_filename)
+            self.is_tcc_cached_locally = self._check_local_cache(self.local_tcc_file_path)
+            # Fetch and cache CHM if necessary
+            if not self.is_tcc_cached_locally:
+                self._fetch_and_cache_tcc_raster()
+
+            # Filename construction for CHM (Canopy Height Model)
+            self.unique_chm_filename = self._create_unique_filename(lower_left, upper_right, CHM_BASE_NAME)
+            self.local_chm_file_path = os.path.join(self.localPath, self.unique_chm_filename)
+            self.is_chm_cached_locally = self._check_local_cache(self.local_chm_file_path)
+            # Fetch and cache CHM if necessary
+            if not self.is_chm_cached_locally:
+                self._fetch_and_cache_chm_raster()
 
         print(f"\n--- Study Area Initialized ---")
         print(f"  > Filename: {self.unique_elv_filename}")
         print(f"  > Local Cache Status: {'HIT' if self.is_elv_cached_locally else 'MISS'}")
         
-        # If not cached, fetch the data
-        if not self.is_elv_cached_locally:
-            self.is_elv_cached_locally = self._fetch_and_cache_elv_raster()
 
-        if not self.is_imp_cached_locally:
-            self.is_imp_cached_locally = self._fetch_and_cache_imp_raster()
-
-        # --- NEW LOGIC: ACCESS RASTERIO OBJECT ---
         if self.is_elv_cached_locally:
             #Load the rasterio object
             self.ELV = self._load_rasterio_object(self.local_elv_file_path)
@@ -215,14 +231,21 @@ class StudyArea:
         self.gee_bounds = self._get_gee_bounds()
 
     # Clip the area of interest from the DEM
+        min_lon = min(self.lower_left[0], self.upper_right[0])
+        min_lat = min(self.lower_left[1], self.upper_right[1])
+        max_lon = max(self.lower_left[0], self.upper_right[0])
+        max_lat = max(self.lower_left[1], self.upper_right[1])
+
+        # This simple, flat list format is the most reliable input for the GEE region parameter
+        export_region = [min_lon, min_lat, max_lon, max_lat]
 
         DEM = ee.Image('NASA/NASADEM_HGT/001').select('elevation')  #We may allow users to puck different terrain data later
+
         clipped_dem = DEM.clip(self.gee_bounds)
 
-    # Start the GEE export task to Google Drive
+    # Start the GEE export task to Google Cloud Storage
     ######################################################################################
-    # Note: The following code block for exporting to Google Cloud Storage (GCS) is
-    # commented out. If you wish to use GCS instead of Google Drive, uncomment this
+
         task = ee.batch.Export.image.toCloudStorage(
             image=clipped_dem,
             description=self.unique_elv_filename,
@@ -230,10 +253,30 @@ class StudyArea:
             bucket=self.bucket_name,        
             fileNamePrefix=self.unique_elv_filename.replace(FILE_EXTENSION, ""),
             scale=OUTPUT_RESOLUTION_METERS,
-            region=self.gee_bounds.getInfo()['coordinates'],
+            region=export_region,
             crs='EPSG:4326',  # Ensure the CRS is set to WGS84
             fileFormat='GeoTIFF'
         )
+
+
+        print("\n--- Pre-Export Validation ---")
+        try:
+            # Get a small sample to verify data exists
+            sample_point = ee.Geometry.Point([
+                (min_lon + max_lon) / 2,
+                (min_lat + max_lat) / 2
+            ])
+            sample_value = clipped_dem.sample(sample_point, 30).first().get('elevation').getInfo()
+            print(f"Sample elevation at center: {sample_value}")
+            
+            # Check image bounds
+            image_bounds = clipped_dem.geometry().bounds().getInfo()
+            print(f"Image bounds: {image_bounds}")
+            
+        except Exception as e:
+            print(f"⚠️  Warning during pre-export check: {e}")
+
+
         task.start()
 
         #Now we wait until the file is created
@@ -243,7 +286,15 @@ class StudyArea:
             print(f"GEE Task is {task.status()['state']}... waiting {icount*10} seconds.")
             icount += 1
 
-        print(task.status())
+        final_status = task.status()
+
+        print(f"Final task status: {final_status}")
+
+        if final_status['state'] != 'COMPLETED':
+            print(f"❌ ERROR: Task failed with state: {final_status['state']}")
+            if 'error_message' in final_status:
+                print(f"Error message: {final_status['error_message']}")
+            return False
     #######################################################################################
 
         print("\n--- Starting GCS File Transfer Process ---")
@@ -261,6 +312,14 @@ class StudyArea:
         #Define the GEE bounds for the area of interest
         self.gee_bounds = self._get_gee_bounds()
 
+    # Clip the area of interest from the DEM
+        min_lon = min(self.lower_left[0], self.upper_right[0])
+        min_lat = min(self.lower_left[1], self.upper_right[1])
+        max_lon = max(self.lower_left[0], self.upper_right[0])
+        max_lat = max(self.lower_left[1], self.upper_right[1])
+
+        # This simple, flat list format is the most reliable input for the GEE region parameter
+        export_region = [min_lon, min_lat, max_lon, max_lat]
         # --- 1. DEFINE NLCD TO IMPEDANCE MAPPING ---
         
         # This dictionary maps the NLCD classification code (the input value) 
@@ -344,7 +403,7 @@ class StudyArea:
             bucket=self.bucket_name,
             fileNamePrefix=surf_base_name,
             scale=OUTPUT_RESOLUTION_METERS,
-            region=self.gee_bounds.getInfo()['coordinates'],
+            region=export_region,
             crs='EPSG:4326',  # Ensure the CRS is set to WGS84
             fileFormat='GeoTIFF'
         )
@@ -363,6 +422,134 @@ class StudyArea:
         file_transfer = self._find_download_and_delete_file(self.unique_imp_filename)
 
         return self._check_local_cache(self.local_imp_file_path) 
+
+    def _fetch_and_cache_tcc_raster(self):
+        """Fetches the NLCD Tree Canopy Cover (TCC) raster from GEE."""
+        ee.Authenticate()
+        ee.Initialize()
+        
+        self.gee_bounds = self._get_gee_bounds()
+    
+        try:
+            # Option 1: Try the NLCD2016 catalog entry
+            nlcd_2016 = ee.Image('USGS/NLCD/NLCD2016')
+            band_names = nlcd_2016.bandNames().getInfo()
+            print(f"Available bands in NLCD2016: {band_names}")
+            
+            # Select tree canopy band (check what it's actually called)
+            if 'percent_tree_cover' in band_names:
+                tcc_image = nlcd_2016.select('percent_tree_cover')
+            elif 'Tree_Canopy' in band_names:
+                tcc_image = nlcd_2016.select('Tree_Canopy')
+            else:
+                print(f"❌ Tree canopy band not found. Available: {band_names}")
+                return False
+                
+        except Exception as e:
+            print(f"❌ Error loading NLCD2016: {e}")
+            
+            # Option 2: Try the older NLCD catalog
+            print("Trying USGS/NLCD catalog instead...")
+            try:
+                tcc_image = ee.Image('USGS/NLCD').select('percent_tree_cover')
+            except Exception as e2:
+                print(f"❌ Also failed: {e2}")
+                return False
+        
+        print("✅ NLCD TCC loaded successfully.")
+        
+        # Clip to bounds
+        clipped_tcc = tcc_image.clip(self.gee_bounds)
+        
+        # Export to GCS
+        min_lon = min(self.lower_left[0], self.upper_right[0])
+        min_lat = min(self.lower_left[1], self.upper_right[1])
+        max_lon = max(self.lower_left[0], self.upper_right[0])
+        max_lat = max(self.lower_left[1], self.upper_right[1])
+        export_region = [min_lon, min_lat, max_lon, max_lat]
+        
+        task = ee.batch.Export.image.toCloudStorage(
+            image=clipped_tcc,
+            description=self.unique_tcc_filename,
+            bucket=self.bucket_name,
+            fileNamePrefix=self.unique_tcc_filename.replace('.tif', ''),
+            scale=30,
+            region=export_region,
+            crs='EPSG:4326',
+            fileFormat='GeoTIFF'
+        )
+        
+        task.start()
+
+        # Wait, download, and delete (Use the existing utility from StudyArea_class)
+        icount = 1
+        while task.active():
+            time.sleep(10)
+            status = task.status()
+            print(f"GEE Tree Canopy Cover Task is {status['state']}... waiting {icount*10} seconds.")
+            
+            # Check for failure
+            if status['state'] == 'FAILED':
+                print(f"\n❌ TASK FAILED!")
+                if 'error_message' in status:
+                    print(f"Error message: {status['error_message']}")
+                print(f"Full status: {status}")
+                return False
+        
+        icount += 1
+
+        self._find_download_and_delete_file(self.unique_tcc_filename)
+
+        self.is_tcc_cached_locally = self._check_local_cache(self.local_tcc_file_path)
+        return self.is_tcc_cached_locally
+
+    def _fetch_and_cache_chm_raster(self):
+        """Fetches a Global or CONUS Canopy Height Model (CHM) raster from GEE."""
+        ee.Authenticate()
+        ee.Initialize()
+        
+        self.gee_bounds = self._get_gee_bounds()
+        
+        # Load Global Canopy Height dataset
+        print("Loading Global Canopy Height Model...")
+        chm_image = ee.ImageCollection('users/potapovpeter/GEDI_V27').mosaic()
+        
+        # This dataset has a single band with canopy height in meters
+        print("✅ Global CHM loaded successfully.")
+        
+        # Clip to bounds
+        clipped_chm = chm_image.clip(self.gee_bounds)
+        
+        # Export to GCS
+        min_lon = min(self.lower_left[0], self.upper_right[0])
+        min_lat = min(self.lower_left[1], self.upper_right[1])
+        max_lon = max(self.lower_left[0], self.upper_right[0])
+        max_lat = max(self.lower_left[1], self.upper_right[1])
+        export_region = [min_lon, min_lat, max_lon, max_lat]
+        
+        task = ee.batch.Export.image.toCloudStorage(
+            image=clipped_chm,
+            description=self.unique_chm_filename,
+            bucket=self.bucket_name,
+            fileNamePrefix=self.unique_chm_filename.replace('.tif', ''),
+            scale=30,  # 30m resolution
+            region=export_region,
+            crs='EPSG:4326',
+            fileFormat='GeoTIFF')
+        
+        task.start()
+        
+        # Wait, download, and delete
+        icount = 1
+        while task.active():
+            time.sleep(10)
+            print(f"GEE Canopy Height Model Task is {task.status()['state']}... waiting {icount*10} seconds.")
+            icount += 1
+
+        self._find_download_and_delete_file(self.unique_chm_filename)
+        
+        self.is_chm_cached_locally = self._check_local_cache(self.local_chm_file_path)
+        return self.is_chm_cached_locally
 
     def _find_download_and_delete_file(self,filename):
         """
@@ -423,6 +610,25 @@ class StudyArea:
 
             print(f"✅ Download successful! File saved to: {local_full_path}")
             
+            # VERIFY THE FILE HAS DATA
+            try:
+                with rasterio.open(local_full_path) as verify:
+                    data = verify.read(1)
+                    print(f"📊 File verification:")
+                    print(f"   Shape: {data.shape}")
+                    print(f"   Dtype: {data.dtype}")
+                    print(f"   Min/Max: {data.min()}/{data.max()}")
+                    print(f"   Non-zero count: {np.count_nonzero(data)}")
+                    print(f"   NaN count: {np.isnan(data).sum()}")
+                    
+                    if data.max() == 0 and data.min() == 0:
+                        print(f"⚠️  WARNING: Downloaded file contains all zeros!")
+                    elif np.all(np.isnan(data)):
+                        print(f"⚠️  WARNING: Downloaded file contains all NaN!")
+            except Exception as e:
+                print(f"❌ Error verifying downloaded file: {e}")
+
+
         except Exception as e:
             print(f"❌ Error during download to '{local_full_path}': {e}")
             return False
@@ -467,4 +673,16 @@ class StudyArea:
         samples = [arr[0] for arr in sampled_data]        
 
         return samples
+    
+    def _get_platform_safe_path(self):
+        """Returns a cross-platform path for local file storage."""
+        from pathlib import Path
+        
+        # Use user's documents folder + app folder
+        base_path = Path.home() / "SirenAnalysis" / "tiffFiles"
+        
+        # Create directory if it doesn't exist
+        base_path.mkdir(parents=True, exist_ok=True)
+        
+        return str(base_path)    
         

@@ -4,13 +4,14 @@ import matplotlib.pyplot as plt
 from fiona.crs import from_epsg # This import is not used in the provided code.
 from shapely.geometry import mapping, LineString, Polygon
 from shapely.ops import transform
-import json
 import geopandas as gpd
 from typing import List, Tuple
 import pyproj
 from pyproj import CRS
 import matplotlib.path as mpath
-import matplotlib
+import fiona
+from typing import List, Dict, Any, Tuple
+
 
 
 def interpolate_to_utm_grid(
@@ -92,15 +93,6 @@ def interpolate_to_utm_grid(
     
     return utm_grid_x, utm_grid_y, interpolated_z, utm_crs
 
-import numpy as np
-import pyproj
-import matplotlib.pyplot as plt
-import matplotlib.path as mpath
-from shapely.geometry import Polygon
-from shapely.ops import transform
-import fiona
-from typing import List, Dict, Any, Tuple
-
 # --- 1. Helper Function: Geodesic Area Calculation (Accurate for Lat/Lon) ---
 
 def _calculate_area_m2(polygon_wgs84: Polygon) -> float:
@@ -136,6 +128,7 @@ def _calculate_area_m2(polygon_wgs84: Polygon) -> float:
 # --- 2. Main Extraction and File Output Function (UTM-Compliant) ---
 
 def output_contours_to_gis_v3_10(
+        
     grid_x: np.ndarray, 
     grid_y: np.ndarray, 
     grid_z: np.ndarray, 

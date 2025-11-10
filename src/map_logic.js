@@ -1,0 +1,653 @@
+/**
+ * Creates a custom marker element with proper styling for active/inactive states.
+ * @param {boolean} isActive - Whether this marker should be styled as active
+ * @returns {HTMLElement} The marker content element
+ */
+function createMarkerContent(isActive = false) {
+    const markerDiv = document.createElement('div');
+    markerDiv.style.width = '24px';
+    markerDiv.style.height = '24px';
+    markerDiv.style.borderRadius = '50%';
+    markerDiv.style.border = isActive ? '4px solid #4A90E2' : '2px solid #CC0000';
+    markerDiv.style.backgroundColor = isActive ? '#4A90E2' : '#FF0000';
+    markerDiv.style.boxShadow = isActive ? '0 0 12px 4px rgba(74, 144, 226, 0.6)' : '0 2px 6px rgba(0,0,0,0.3)';
+    markerDiv.style.cursor = 'pointer';
+    markerDiv.style.transition = 'all 0.3s ease';
+    
+    return markerDiv;
+}// Note: API_KEY is now extracted from the Python backend for security and injected into the HTML.
+// The constant definition below is for reference in the JS code only.
+
+let map;
+let sirenMarkers = []; // Stores Google Maps marker objects
+let pyqtBridge = null; // Python communication bridge object (QWebChannel)
+let activeMarkerId = null; // ID of the marker currently being moved or edited
+let activeSirenId = null; // ID of the currently selected/active siren
+
+// Constants used for siren categorization in the properties dialog
+const SIREN_TYPES = ['Type A', 'Type B', 'Type C', 'Type D'];
+const API_KEY = 'AIzaSyDoMDRhqYGxyFzZHkYnPm6QZjxjWA-ZvhM';
+
+// --- 1. INITIALIZATION & COMMUNICATION SETUP ---
+
+/**
+ * The primary function called by the Google Maps API script after it loads.
+ */
+function initMap() {
+    console.log("Map initialization started.");
+
+    // Asheville, NC coordinates (the default center)
+    const center = { lat: 35.595, lng: -82.551 };
+
+    // The map object is created with mapId required for AdvancedMarkerElement
+    map = new google.maps.Map(document.getElementById("map"), {
+        zoom: 12,
+        center: center,
+        gestureHandling: "greedy",
+        disableDefaultUI: true,
+        mapId: "SIREN_ANALYSIS_MAP" // Required for AdvancedMarkerElement
+    });
+    
+    // Setup communication channel after map is initialized
+    setupWebChannel();
+
+    // Setup initial event listener for placing a new siren
+    map.addListener('rightclick', handleMapRightClick);
+}
+
+/**
+ * Sets up the QWebChannel communication link to Python.
+ * Must be called after the map is created.
+ */
+function setupWebChannel() {
+    // Check if QWebChannel is available (it should be, via the HTML script tag)
+    if (typeof QWebChannel === 'undefined') {
+        console.error("QWebChannel is not defined. Cannot establish communication bridge.");
+        return;
+    }
+
+    new QWebChannel(qt.webChannelTransport, function(channel) {
+        // Expose the Python object 'pyqtBridge' to JavaScript
+        pyqtBridge = channel.objects.pyqtBridge;
+        
+        if (pyqtBridge) {
+            console.log("QWebChannel connected. Python bridge active.");
+
+            // 1. Tell Python the map is ready (enables GUI controls)
+            pyqtBridge.mapReady();
+            
+            // 2. Connect Python signals to JavaScript functions (e.g., Python telling JS to update)
+            // (No direct connection needed here yet, but the bridge is established)
+        } else {
+            console.error("PyQt Bridge not found on channel.");
+        }
+    });
+}
+
+// --- 2. MAP LISTENERS AND CONTEXT MENU ---
+/**
+ * Handles a right-click anywhere on the map to show the context menu.
+ */
+function handleMapRightClick(event, markerId = null) {
+    if (!pyqtBridge) {
+        console.error("Communication bridge not ready.");
+        return;
+    }
+    console.log("DEBUG JS: Map Right Click. Generating Menu.");
+
+    const lat = event.latLng.lat();
+    const lng = event.latLng.lng();
+    
+    // --- NEW: Capture viewport coordinates ---
+    const clientX = event.domEvent.clientX;
+    const clientY = event.domEvent.clientY;
+    
+    // Define menu options
+    const menuItems = [
+        { text: "Add New Siren", action: "addSiren" }
+    ];
+
+    // Send the new coordinates to Python
+    pyqtBridge.showContextMenu(JSON.stringify(menuItems), lat, lng, "map", clientX, clientY);
+}
+
+/**
+ * Attaches event listeners to a marker for right-click context menu and dragging.
+ * For AdvancedMarkerElement, we need to attach to the content element.
+ */
+function attachMarkerListeners(marker) {
+    // Get the marker's DOM element (the custom content we created)
+    const markerElement = marker.content;
+    
+    console.log(`attachMarkerListeners called for marker ${marker.id}, content exists: ${!!markerElement}`);
+    
+    if (markerElement) {
+        // Left-click to select/activate the siren
+        markerElement.addEventListener('click', function(e) {
+            console.log(`>>> CLICK EVENT FIRED for marker ${marker.id}`);
+            e.stopPropagation(); // Prevent map click
+            e.preventDefault(); // Prevent default behavior
+            setActiveSiren(marker.id);
+        });
+        
+        // Attach context menu event to the DOM element
+        markerElement.addEventListener('contextmenu', function(e) {
+            console.log(`>>> CONTEXTMENU EVENT FIRED for marker ${marker.id}`);
+            e.preventDefault(); // Prevent browser's default context menu
+            e.stopPropagation(); // Prevent event from bubbling to map
+            e.stopImmediatePropagation(); // Stop all propagation immediately
+            
+            handleMarkerRightClick.call(marker, e);
+            return false; // Extra safety to prevent propagation
+        });
+        
+        // Prevent all mouse events from affecting the map
+        markerElement.addEventListener('mousedown', function(e) {
+            console.log(`>>> MOUSEDOWN on marker ${marker.id}, button: ${e.button}`);
+            e.stopPropagation();
+        });
+        
+        markerElement.addEventListener('mouseup', function(e) {
+            console.log(`>>> MOUSEUP on marker ${marker.id}, button: ${e.button}`);
+            e.stopPropagation();
+        });
+        
+        console.log(`Attached listeners to marker: ${marker.id}`);
+    } else {
+        console.error(`Marker element not found for marker: ${marker.id}`);
+    }
+    
+    // Listener for drag start/end events
+    marker.addListener('dragstart', handleDragStart);
+    marker.addListener('dragend', handleDragEnd);
+}
+
+/**
+ * Handles a right-click (contextmenu) on an existing marker to show the context menu.
+ */
+function handleMarkerRightClick(domEvent) {
+    // 'this' refers to the marker
+    const marker = this;
+    const sirenId = marker.id; // Changed from marker.get('id')
+
+    console.log(`Right-click detected on marker: ${sirenId}`);
+
+    // Get screen coordinates from the DOM event
+    const clientX = domEvent.clientX;
+    const clientY = domEvent.clientY;
+
+    // Define menu options for an existing siren
+    const menuItems = [
+        { text: "Move Siren", action: "moveSiren" },
+        { text: "Remove Siren", action: "removeSiren" },
+        { text: "Siren Properties", action: "editSirenProperties" }
+    ];
+    
+    // Send the coordinates to Python
+    pyqtBridge.showContextMenu(
+        JSON.stringify(menuItems), 
+        marker.position.lat, 
+        marker.position.lng, 
+        sirenId, 
+        clientX, 
+        clientY
+    );
+}
+
+// --- DRAG HANDLERS ---
+function handleDragStart() {
+    // Update status in the Python bar
+    pyqtBridge.statusUpdated("Moving siren...");
+}
+
+function handleDragEnd(event) {
+    const marker = this;
+    const newLat = event.latLng.lat();
+    const newLng = event.latLng.lng();
+    
+    // 1. Update the siren data object
+    marker.sirenData.lat = newLat;
+    marker.sirenData.lng = newLng;
+    
+    // 2. Turn off dragging after drop
+    marker.gmpDraggable = false;
+    
+    // 3. Notify Python of the move completion
+    pyqtBridge.sirenMoveCompleted(newLat, newLng);
+
+    // 4. Sync the new position for the editor/list on the Python side
+    syncSirenListWithPython(); 
+}
+
+// --- ACTIVE SIREN MANAGEMENT ---
+/**
+ * Sets a siren as the active/selected siren and updates the Python editor.
+ * @param {string} sirenId - The ID of the siren to activate
+ */
+function setActiveSiren(sirenId) {
+    const marker = sirenMarkers.find(m => m.id === sirenId);
+    if (!marker) {
+        console.warn(`Marker with ID ${sirenId} not found`);
+        return;
+    }
+    
+    console.log(`Setting active siren: ${sirenId}, current position:`, marker.position);
+    
+    // Store the original position to prevent any accidental changes
+    const originalLat = marker.sirenData.lat;
+    const originalLng = marker.sirenData.lng;
+    
+    // Clear previous active marker styling
+    if (activeSirenId && activeSirenId !== sirenId) {
+        const prevMarker = sirenMarkers.find(m => m.id === activeSirenId);
+        if (prevMarker && prevMarker.content) {
+            // Reset to inactive styling
+            prevMarker.content.style.border = '2px solid #CC0000';
+            prevMarker.content.style.backgroundColor = '#FF0000';
+            prevMarker.content.style.boxShadow = '0 2px 6px rgba(0,0,0,0.3)';
+        }
+    }
+    
+    // Set new active marker
+    activeSirenId = sirenId;
+    
+    // Highlight the active marker with blue glow
+    if (marker.content) {
+        marker.content.style.border = '4px solid #4A90E2';
+        marker.content.style.backgroundColor = '#4A90E2';
+        marker.content.style.boxShadow = '0 0 12px 4px rgba(74, 144, 226, 0.6)';
+    }
+    
+    // Ensure position hasn't changed
+    if (marker.position.lat !== originalLat || marker.position.lng !== originalLng) {
+        console.warn('Position changed unexpectedly, restoring original position');
+        marker.position = { lat: originalLat, lng: originalLng };
+    }
+    
+    // Send the siren data to Python to update the editor
+    pyqtBridge.sirenPropertiesReceived(JSON.stringify(marker.sirenData));
+    
+    console.log(`Active siren set to: ${sirenId} (${marker.sirenData.name}), position verified:`, marker.position);
+}
+
+// --- 3. CORE MAP ACTIONS (Called by handleContextMenuAction in Python) ---
+/**
+ * Dispatches the action requested by the Python native context menu.
+ * This function is called by Python via runJavaScript.
+ * @param {string} action - The action name (e.g., 'addSiren', 'removeSiren', 'moveSiren').
+ * @param {number} lat - Latitude of the click event.
+ * @param {number} lng - Longitude of the click event.
+ * @param {string} markerId - The ID of the marker clicked, or "map" if map was clicked.
+ */
+function handleContextMenuAction(action, lat, lng, markerId) {
+    console.log(`Handling context menu action: ${action} for marker: ${markerId}`);
+
+    switch (action) {
+        case 'addSiren':
+            // Add siren triggers the dialog via Python's sirenPropertiesReceived slot
+            addSiren(lat, lng);
+            break;
+
+        case 'removeSiren':
+            removeSiren(markerId);
+            break;
+
+        case 'moveSiren':
+            // Find the marker by ID and make it temporarily draggable
+            const marker = sirenMarkers.find(m => m.id === markerId); // Changed from m.get('id')
+            if (marker) {
+                marker.gmpDraggable = true;
+                pyqtBridge.statusUpdated(`Siren ${marker.sirenData.name} is now draggable. Drag and release.`);
+            }
+            break;
+
+        case 'editSirenProperties':
+            // This case should not be reached often if Python handles it, 
+            // but is a fail-safe.
+            const sirenData = sirenMarkers.find(m => m.id === markerId)?.sirenData; // Changed from m.get('id')
+            if (sirenData) {
+                pyqtBridge.sirenPropertiesReceived(JSON.stringify(sirenData));
+            }
+            break;
+            
+        default:
+            console.warn("Unknown menu action:", action);
+    }
+}
+
+// --- MARKER MANAGEMENT ---
+/**
+ * Creates and places a new siren marker on the map using AdvancedMarkerElement.
+ * This is called when the Python context menu action 'addSiren' is selected.
+ * @param {number} lat - Latitude
+ * @param {number} lng - Longitude
+ * @param {string} name - Optional name (for CSV import)
+ * @param {number} height - Optional height in feet (for CSV import)
+ * @param {string} sirenType - Optional siren type (for CSV import)
+ */
+function addSiren(lat, lng, name = null, height = null, sirenType = null) {
+    if (!map) return;
+
+    // 1. Create a unique ID and default data structure
+    const newId = crypto.randomUUID();
+    const sirenData = {
+        id: newId,
+        name: name || "New Siren " + (sirenMarkers.length + 1),
+        lat: lat,
+        lng: lng,
+        height: height || 50.0,
+        sirenType: sirenType || 'Type A'
+    };
+
+    // 2. Create custom marker content
+    const markerContent = createMarkerContent(false);
+
+    // 3. Create the AdvancedMarkerElement - NOT draggable by default
+    const newMarker = new google.maps.marker.AdvancedMarkerElement({
+        position: { lat: lat, lng: lng },
+        map: map,
+        title: sirenData.name,
+        content: markerContent,
+        gmpDraggable: false // Start as NOT draggable - only draggable when "Move Siren" is selected
+    });
+
+    // 4. Store the data and marker
+    newMarker.id = newId;
+    newMarker.sirenData = sirenData;
+    
+    sirenMarkers.push(newMarker);
+    
+    // 5. Attach event listeners AFTER the marker is fully created and added to array
+    attachMarkerListeners(newMarker);
+
+    console.log(`Created marker with ID: ${newId}`);
+
+    // 6. Sync with Python
+    syncSirenListWithPython();
+    
+    // 7. Set this new siren as the active siren
+    setActiveSiren(newId);
+}
+
+function updateSirenProperties(jsonUpdatedData) {
+    console.log(`>>> updateSirenProperties called`);
+    console.log(`>>> Received type: ${typeof jsonUpdatedData}`);
+    console.log(`>>> Received value: ${jsonUpdatedData}`);
+    
+    try {
+        const updatedData = JSON.parse(jsonUpdatedData);
+        console.log(`>>> Successfully parsed JSON`);
+        
+        const marker = sirenMarkers.find(m => m.id === updatedData.id);
+
+        if (marker) {
+            console.log(`>>> Found marker with ID: ${updatedData.id}`);
+            
+            // 1. Update the marker's internal data structure
+            marker.sirenData = { ...marker.sirenData, ...updatedData };
+            
+            // 2. Update the visual title on the map
+            marker.title = updatedData.name;
+            
+            // 3. Update marker position if lat/lng changed
+            const newPosition = { lat: updatedData.lat, lng: updatedData.lng };
+            marker.position = newPosition;
+            
+            // 4. Re-sync the full list with Python
+            syncSirenListWithPython();
+            
+            console.log(`>>> Updated marker ${updatedData.id}: position=${updatedData.lat},${updatedData.lng}`);
+        } else {
+            console.warn(`>>> Marker not found with ID: ${updatedData.id}`);
+        }
+    } catch (e) {
+        console.error(`>>> JSON parse error: ${e.message}`);
+        console.error(`>>> Problematic data: ${jsonUpdatedData}`);
+        console.error(`>>> Stack trace:`, e.stack);
+    }
+}
+
+/**
+ * Removes a siren from the map.
+ */
+function removeSiren(sirenId) {
+    const index = sirenMarkers.findIndex(m => m.id === sirenId); // Changed from m.get('id')
+
+    if (index !== -1) {
+        // 1. Remove from map
+        sirenMarkers[index].map = null;
+        
+        // 2. Remove from array
+        sirenMarkers.splice(index, 1);
+        
+        // 3. If this was the active siren, clear the active state
+        if (activeSirenId === sirenId) {
+            activeSirenId = null;
+            // Optionally select another siren if any exist
+            if (sirenMarkers.length > 0) {
+                setActiveSiren(sirenMarkers[0].id);
+            }
+        }
+        
+        // 4. Notify Python
+        pyqtBridge.sirenRemoved(sirenId);
+        syncSirenListWithPython();
+    }
+}
+
+/**
+ * Clears all sirens from the map.
+ */
+function clearAllMarkers() {
+    sirenMarkers.forEach(marker => marker.map = null);
+    sirenMarkers = [];
+    activeSirenId = null; // Clear active siren
+    pyqtBridge.sirenRemoved("all");
+    syncSirenListWithPython();
+}
+
+/**
+ * Clears all contour layers from the map.
+ */
+function clearContours() {
+    if (contourLayers.length > 0) {
+        contourLayers.forEach(layer => {
+            layer.setMap(null); // Remove from map
+        });
+        contourLayers = []; // Clear the array
+        console.log("All contour layers cleared.");
+    } else {
+        console.log("No contour layers to clear.");
+    }
+}
+
+// --- DATA UTILITIES ---
+/**
+ * Gets siren data by ID.
+ */
+function getSirenData(sirenId) {
+    const marker = sirenMarkers.find(m => m.id === sirenId); // Changed from m.get('id')
+    return marker ? marker.sirenData : null;
+}
+
+/**
+ * Updates a siren's position after dragging.
+ */
+function updateSirenPosition(sirenId, newLat, newLng) {
+    const marker = sirenMarkers.find(m => m.id === sirenId); // Changed from m.get('id')
+    if (marker) {
+        marker.sirenData.lat = newLat;
+        marker.sirenData.lng = newLng;
+        // Turn draggable off after updating position from dragend
+        marker.gmpDraggable = false;
+        syncSirenListWithPython();
+    }
+}
+
+/**
+ * Syncs the complete siren list with Python.
+ */
+function syncSirenListWithPython() {
+    // 1. Compile all siren data objects into a list
+    const sirenDataList = sirenMarkers.map(m => m.sirenData);
+    
+    // 2. Send the full list (as JSON string) to Python for synchronization
+    pyqtBridge.sirenListUpdated(JSON.stringify(sirenDataList));
+}
+
+// --- 4. DATA VISUALIZATION (Called by Python to show results) ---
+
+let contourLayers = [];  // Array of {sirenId, level, layer}
+
+/**
+ * Loads a GeoJSON string received from the Python backend and displays it as contours.
+ * Displays contours with metadata for control dialog
+ * @param {string} geojsonString - The GeoJSON data
+ * @param {string} sirenId - ID of the siren these contours belong to
+ * @param {string} sirenName - Name of the siren
+ */
+function displayContours(geojsonString, sirenId, sirenName) {
+    if (!map) {
+        console.error("Map is not initialized. Cannot display contours.");
+        return;
+    }
+    
+    console.log(`displayContours called for siren: ${sirenName} (${sirenId})`);
+    
+    try {
+        const geojson = JSON.parse(geojsonString);
+        console.log(`GeoJSON parsed, features: ${geojson.features ? geojson.features.length : 'unknown'}`);
+        
+        // Group features by Z_LEVEL
+        const featuresByLevel = {};
+        geojson.features.forEach(function(feature) {
+            const level = feature.properties.Z_LEVEL;
+            if (!featuresByLevel[level]) {
+                featuresByLevel[level] = [];
+            }
+            featuresByLevel[level].push(feature);
+        });
+        
+        // Create a separate data layer for EACH contour level
+        Object.keys(featuresByLevel).forEach(function(level) {
+            const levelNum = parseFloat(level);
+            
+            // Create a new data layer for this specific level
+            const dataLayer = new google.maps.Data();
+            
+            // Add only this level's features
+            dataLayer.addGeoJson({
+                type: 'FeatureCollection',
+                features: featuresByLevel[level]
+            });
+            
+            // Attach to map
+            dataLayer.setMap(map);
+            
+            // Store with metadata
+            contourLayers.push({
+                sirenId: sirenId,
+                sirenName: sirenName,
+                level: levelNum,
+                layer: dataLayer,
+                visible: true
+            });
+            
+            // Set styling for this level
+            const color = getColorForLevel(levelNum);
+            dataLayer.setStyle({
+                fillColor: color,
+                strokeWeight: 1,
+                strokeColor: color,
+                fillOpacity: 0.5,
+                strokeOpacity: 0.5,
+                zIndex: Math.round(levelNum)
+            });
+            
+            console.log(`Created layer for ${sirenName} at ${level} dB with color ${color}`);
+        });
+        
+        console.log(`Contours loaded successfully. Total layers: ${contourLayers.length}`);
+        
+        // Update the control dialog
+        updateContourControls();
+        
+    } catch (e) {
+        console.error("Error displaying GeoJSON contours:", e.message);
+        console.error("Stack:", e.stack);
+    }
+}
+
+/**
+ * Helper function to get color for a dB level (moved outside displayContours)
+ */
+function getColorForLevel(level) {
+    if (level >= 120) return '#8B0000';
+    if (level >= 100) return '#FF0000';
+    if (level >= 90) return '#FF4500';
+    if (level >= 80) return '#FFA500';
+    if (level >= 70) return '#FFD700';
+    if (level >= 60) return '#FFFF00';
+    if (level >= 50) return '#00FF00';
+    if (level >= 40) return '#00CED1';
+    return '#0000FF';
+}
+
+/**
+ * Updates the contour control dialog with current contour data
+ */
+function updateContourControls() {
+    // Gather all unique sirens and their levels
+    const sirenMap = new Map();
+    
+    contourLayers.forEach(function(layerInfo) {
+        if (!sirenMap.has(layerInfo.sirenId)) {
+            sirenMap.set(layerInfo.sirenId, {
+                sirenId: layerInfo.sirenId,
+                sirenName: layerInfo.sirenName,
+                levels: []
+            });
+        }
+        
+        const siren = sirenMap.get(layerInfo.sirenId);
+        if (!siren.levels.includes(layerInfo.level)) {
+            siren.levels.push(layerInfo.level);
+        }
+    });
+    
+    // Convert Map to Array and sort levels
+    const sirenContourData = Array.from(sirenMap.values());
+    sirenContourData.forEach(function(siren) {
+        siren.levels.sort((a, b) => a - b); // Sort levels ascending
+    });
+    
+    console.log('Updating contour controls with data:', sirenContourData);
+    
+    // Call the contour_controls.js function
+    updateContourControlTree(sirenContourData);
+}
+
+// --- CSV IMPORT UTILITIES (Called by Python after file read) ---
+
+/**
+ * Handles the imported siren data and adds markers to the map.
+ * Called by Python via runJavaScript().
+ */
+function importSirensFromCSV(jsonSirenList) {
+    try {
+        const sirenList = JSON.parse(jsonSirenList);
+        
+        // Clear map if starting over (Python handles the clearAllMarkers command explicitly)
+        // Here we just add the new sirens
+        
+        sirenList.forEach(siren => {
+            // Note: The CSV headers are mapped to the sirenData properties in Python
+            addSiren(siren.lat, siren.lng, siren.name, siren.height, siren.sirenType);
+        });
+        
+        console.log(`Successfully imported and added ${sirenList.length} sirens.`);
+
+    } catch (e) {
+        console.error("Error importing siren data from CSV JSON:", e.message);
+    }
+}

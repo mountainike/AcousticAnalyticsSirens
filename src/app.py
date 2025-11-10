@@ -1,0 +1,759 @@
+# --- WARNING: SAVE AS app.py ---
+
+import sys
+import os
+import json
+import pandas as pd
+import re
+from PyQt6.QtWidgets import (
+    QApplication, QMainWindow, QDockWidget, QWidget, QVBoxLayout, 
+    QPushButton, QLabel, QLineEdit, QComboBox, QMessageBox, QFileDialog, 
+    QTabWidget, QFormLayout, QHBoxLayout, QMenu, QSpinBox, QGroupBox
+)
+from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
+from PyQt6.QtWebEngineWidgets import QWebEngineView
+from PyQt6.QtCore import QUrl, QObject, pyqtSlot, QThread, pyqtSignal, Qt, QPoint, QTimer
+from PyQt6.QtWebChannel import QWebChannel
+from bridge import WebChannelBridge # Import the communication bridge
+from SirenClass import Siren # Import the Siren class
+from CalcSirenContours import CalcSirens
+
+# Conversion Constants (Used internally for display/storage consistency)
+FEET_TO_METERS = 0.3048
+METERS_TO_FEET = 1 / FEET_TO_METERS # approx 3.28084
+
+# --- New Persistent Widget for Siren Details ---
+class SirenDetailsEditor(QWidget):
+    """A dedicated, persistent widget for editing a single siren's properties."""
+    
+    # Signal to notify the main app when the user saves changes
+    properties_saved = pyqtSignal(str) 
+
+    def __init__(self, parent=None, siren_types=None):
+        super().__init__(parent)
+        self.siren_types = siren_types or []
+        self.active_siren_data = None
+        self.setup_ui()
+        self.setDisabled(True) # Start disabled until a siren is selected
+
+    def setup_ui(self):
+        layout = QVBoxLayout(self)
+        
+        group = QGroupBox("Selected Siren Details")
+        form_layout = QFormLayout(group)
+        
+        # 1. ID (Read-only, hidden)
+        self.id_label = QLabel("ID:")
+        self.id_value = QLabel("N/A")
+        
+        # 2. Siren Name
+        self.name_input = QLineEdit()
+        form_layout.addRow("Name:", self.name_input)
+
+        # 3. Location (Editable)
+        self.lat_input = QLineEdit()
+        self.lat_input.setPlaceholderText("e.g., 35.595")
+        self.lng_input = QLineEdit()
+        self.lng_input.setPlaceholderText("e.g., -82.551")
+        form_layout.addRow("Latitude:", self.lat_input)
+        form_layout.addRow("Longitude:", self.lng_input)
+
+        # 4. Height (SpinBox)
+        self.height_input = QSpinBox()
+        self.height_input.setRange(5, 200) # Sensible range for siren towers
+        self.height_input.setSuffix(" ft")
+        form_layout.addRow("Height:", self.height_input)
+        
+        # 5. Siren Type (Dropdown)
+        self.type_combo = QComboBox()
+        self.type_combo.addItems(self.siren_types)
+        form_layout.addRow("Type:", self.type_combo)
+
+        # 6. Button Layout
+        button_container = QWidget()
+        button_layout = QHBoxLayout(button_container)
+        
+        self.save_button = QPushButton("Save Changes")
+        self.cancel_button = QPushButton("Cancel")
+        
+        button_layout.addWidget(self.save_button)
+        button_layout.addWidget(self.cancel_button)
+        
+        layout.addWidget(group)
+        layout.addWidget(button_container)
+        layout.addStretch()
+        
+        # Connect signals
+        self.save_button.clicked.connect(self._emit_save_data)
+        self.cancel_button.clicked.connect(self._reset_editor_state)
+
+    def load_siren_data(self, siren_data: dict):
+        """Loads data from a siren dictionary into the editor fields."""
+        self.active_siren_data = siren_data
+        
+        self.name_input.setText(siren_data.get('name', ''))
+        self.lat_input.setText(f"{siren_data.get('lat', 0.0):.6f}")
+        self.lng_input.setText(f"{siren_data.get('lng', 0.0):.6f}")
+        
+        # Convert internal height (feet) to display height (feet)
+        current_height_ft = siren_data.get('height', 50.0)
+        self.height_input.setValue(int(round(current_height_ft)))
+        
+        # Set siren type dropdown
+        current_type = siren_data.get('sirenType', self.siren_types[0])
+        self.type_combo.setCurrentText(current_type)
+        
+        self.setDisabled(False)
+
+    def _emit_save_data(self):
+        """Gathers edited data and emits a signal for the main app to send to JS."""
+        if not self.active_siren_data:
+            return
+
+        # Validate latitude and longitude inputs
+        try:
+            new_lat = float(self.lat_input.text())
+            new_lng = float(self.lng_input.text())
+            
+            # Basic validation (lat: -90 to 90, lng: -180 to 180)
+            if not (-90 <= new_lat <= 90):
+                from PyQt6.QtWidgets import QMessageBox
+                QMessageBox.warning(self, "Invalid Latitude", "Latitude must be between -90 and 90.")
+                return
+            if not (-180 <= new_lng <= 180):
+                from PyQt6.QtWidgets import QMessageBox
+                QMessageBox.warning(self, "Invalid Longitude", "Longitude must be between -180 and 180.")
+                return
+                
+        except ValueError:
+            from PyQt6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, "Invalid Coordinates", "Please enter valid numeric values for latitude and longitude.")
+            return
+
+        # 1. Update the internal dictionary copy
+        updated_data = self.active_siren_data.copy()
+        updated_data['name'] = self.name_input.text()
+        updated_data['lat'] = new_lat
+        updated_data['lng'] = new_lng
+        updated_data['sirenType'] = self.type_combo.currentText()
+        updated_data['height'] = self.height_input.value() # Stored in feet
+        
+        # 2. Emit the updated data as a JSON string
+        self.properties_saved.emit(json.dumps(updated_data))
+        
+    def _reset_editor_state(self):
+        """Reverts the editor's state to the last saved siren data."""
+        if self.active_siren_data:
+            # Re-load the data from the internal state, discarding user changes
+            self.load_siren_data(self.active_siren_data)
+        else:
+            self.setDisabled(True)
+
+
+# --- Main Application Window ---
+class SirenAnalysisApp(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Siren Analysis Desktop App")
+        self.setGeometry(100, 100, 1200, 800)
+        
+        self.siren_objects = [] # Stores Siren class in a list
+        self.siren_data = {} # Stores dictionary representations for JS sync
+        self.SIREN_TYPES = ['Type A', 'Type B', 'Type C', 'Type D'] # Defined for dialog
+        
+        # Mapping of siren types to source level files
+        self.SIREN_TYPE_FILES = {
+            'Type A': 'Sirens/type_a_source.csv',
+            'Type B': 'Sirens/type_b_source.csv',
+            'Type C': 'Sirens/type_c_source.csv',
+            'Type D': 'Sirens/type_d_source.csv'
+        }
+        
+        # 1. Load HTML and inject JS (The security fix)
+        self.combined_html = self._load_html_content_from_file_system()
+
+        # 2. Setup central map
+        self._setup_web_view()
+
+        # 3. Setup GUI elements FIRST (Creates self.details_editor)
+        self._setup_dockable_panels() 
+        
+        # 4. Setup channel (Connects signals to the now-existing self.details_editor)
+        self._setup_channel() 
+        
+        self._setup_status_bar()
+        
+    def _load_html_content_from_file_system(self):
+        """
+        Reads the content of the HTML and JavaScript files, extracts the API key, 
+        and injects the JS into the HTML.
+        """
+        try:
+            # 1. Determine absolute paths for both files
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            html_path = os.path.join(base_dir, "map_view.html")
+            js_path = os.path.join(base_dir, "map_logic.js")
+            contour_controls_path = os.path.join(base_dir, "contour_controls.js")
+
+            # 2. Read HTML template
+            with open(html_path, 'r', encoding='utf-8') as f:
+                html_content = f.read()
+
+            # 3. Read JavaScript logic
+            with open(js_path, 'r', encoding='utf-8') as f:
+                js_content = f.read()
+            
+            with open(contour_controls_path, 'r', encoding='utf-8') as f:
+                contour_controls_content = f.read()
+
+            # --- EXTRACT API KEY FROM JS ---
+            key_match = re.search(r"const API_KEY\s*=\s*'([^']+)'", js_content)
+            if not key_match:
+                print("Error: API_KEY not found in map_logic.js. Check file format.")
+                return "<h1>API Key Extraction Error</h1>"
+
+            actual_api_key = key_match.group(1).strip()
+            # Remove the API Key definition from the JS content before injection
+            js_content = re.sub(r"const API_KEY\s*=\s*'[^']+'\s*;", '', js_content) 
+
+            # --- INJECT API KEY INTO HTML LINK ---
+            html_content = html_content.replace('<<<API_KEY_PLACEHOLDER>>>', actual_api_key)
+
+            # --- INJECT JS MAP CODE INTO HTML ---
+            js_injection_tag = f"<script>{js_content}</script>"            
+            combined_html = html_content.replace('<script src="map_logic.js"></script>', js_injection_tag)
+
+            # --- INJECT CONTOUR CONTROLS JS --- 
+            contour_controls_injection = f"<script>{contour_controls_content}</script>"
+            combined_html = combined_html.replace('<script src="contour_controls.js"></script>', contour_controls_injection)
+
+            return combined_html
+
+        except FileNotFoundError as e:
+            print(f"Error: Required file not found. Ensure all files are in the same directory. {e}")
+            return "<h1>File Loading Error</h1>"
+        except Exception as e:
+            print(f"An unexpected error occurred during file reading: {e}")
+            return "<h1>Loading Error</h1>"
+
+    def _setup_web_view(self):
+        # 1. Create a custom WebEngineProfile for security settings
+        profile = QWebEngineProfile(self)
+        
+        # 2. Create a custom WebEnginePage using the profile
+        web_page = QWebEnginePage(profile, self)
+        
+        # 3. Capture JavaScript console messages
+        web_page.javaScriptConsoleMessage = self._handle_js_console_message
+
+        # 4. Create the view and assign the custom page
+        self.web_view = QWebEngineView(self)
+        self.web_view.setPage(web_page)
+        
+        # 5. Define a fake base URL to satisfy Google's security requirements for local files.
+        base_url = QUrl("https://local-analysis.com/") 
+
+        # 6. Load combined content directly from the string
+        self.web_view.setHtml(self.combined_html, base_url)
+
+        # 7. Store these attributes to prevent early garbage collection (fixes warning)
+        self.profile = profile
+        self.web_page = web_page
+        
+        # Set the web view as the central widget of the main window
+        self.setCentralWidget(self.web_view)
+    
+    def _handle_js_console_message(self, level, message, line_number, source_id):
+        """Captures JavaScript console messages and prints them to Python console."""
+        level_names = {0: "INFO", 1: "WARNING", 2: "ERROR"}
+        level_str = level_names.get(level, "UNKNOWN")
+        print(f"[JS {level_str}] Line {line_number}: {message}")
+        if source_id:
+            print(f"  Source: {source_id}")
+        
+    def _setup_channel(self):
+        """Sets up the Python-JavaScript bridge (QWebChannel)."""
+        self.channel = QWebChannel(self)
+        self.bridge = WebChannelBridge(self)
+        self.channel.registerObject("pyqtBridge", self.bridge)
+        
+        if hasattr(self, 'web_page'):
+            self.web_page.setWebChannel(self.channel)
+            
+        # Connect the properties saved signal from the editor back to JS via a slot
+        # self.details_editor is now guaranteed to exist due to reordering of __init__
+        self.details_editor.properties_saved.connect(self._save_properties_to_js)
+        
+    def _setup_dockable_panels(self):
+        # --- Control Panel (Right Dock) ---
+        self.control_dock = QDockWidget("Controls and Status", self)
+        self.control_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
+
+        self.control_widget = QWidget()
+        self.control_layout = QVBoxLayout(self.control_widget)
+        
+        self._add_calculation_tab(self.control_layout)
+        
+        self.control_dock.setWidget(self.control_widget)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.control_dock)
+
+    def _add_calculation_tab(self, layout):
+        tab_widget = QTabWidget()
+        
+        # --- Siren Management Tab ---
+        siren_tab = QWidget()
+        siren_layout = QVBoxLayout(siren_tab)
+        
+        # NEW: Persistent Details Editor at the TOP
+        self.details_editor = SirenDetailsEditor(siren_types=self.SIREN_TYPES)
+        siren_layout.addWidget(self.details_editor)
+        
+        # Clear All Sirens button
+        clear_btn = QPushButton("Clear All Sirens")
+        clear_btn.clicked.connect(self._clear_all_sirens)
+        clear_btn.setEnabled(False)  # Disabled until mapReady signal is received
+        self.clear_btn = clear_btn  # Store reference for enabling later
+        siren_layout.addWidget(clear_btn)
+        
+        # Siren count label
+        self.siren_list_label = QLabel("Active Sirens (0)")
+        siren_layout.addWidget(self.siren_list_label)
+        
+        # Scrollable area for the siren list
+        from PyQt6.QtWidgets import QScrollArea, QTextEdit
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setMinimumHeight(150)  # Minimum height for the scroll area
+        
+        # Use QTextEdit for the siren list (read-only, supports scrolling)
+        self.siren_table_placeholder = QTextEdit()
+        self.siren_table_placeholder.setReadOnly(True)
+        self.siren_table_placeholder.setPlainText("No sirens added yet.")
+        
+        scroll_area.setWidget(self.siren_table_placeholder)
+        siren_layout.addWidget(scroll_area)
+        
+        siren_layout.addStretch() # Push controls to the top
+        tab_widget.addTab(siren_tab, "Sirens")
+        
+        # --- Calculation Setup Tab ---
+        calc_tab = QWidget()
+        calc_layout = QFormLayout(calc_tab)
+        
+        self.grid_spacing_input = QLineEdit("1000")
+        calc_layout.addRow("Grid Spacing (feet):", self.grid_spacing_input)
+        
+        self.calc_distance_input = QLineEdit("3")
+        calc_layout.addRow("Calc Distance (miles):", self.calc_distance_input)
+        
+        self.feature_size_input = QLineEdit("7")
+        calc_layout.addRow("Smallest Feature (acres):", self.feature_size_input)
+        
+        # NEW: Atmospheric parameters
+        self.temperature_input = QLineEdit("20")
+        calc_layout.addRow("Temperature (°C):", self.temperature_input)
+        
+        self.humidity_input = QLineEdit("50")
+        calc_layout.addRow("Relative Humidity (%):", self.humidity_input)
+        
+        self.pressure_input = QLineEdit("101.325")
+        calc_layout.addRow("Atm Pressure (kPa):", self.pressure_input)
+        
+        self.C0_input = QLineEdit("3")
+        calc_layout.addRow("C0 (parameter for Cmet):", self.C0_input)
+
+
+        calc_button = QPushButton("Run Calculation")
+        calc_button.clicked.connect(self._launch_calculation)
+        calc_layout.addWidget(calc_button)
+
+        clear_contours_btn = QPushButton("Clear Contours")
+        clear_contours_btn.clicked.connect(self._clear_contours)
+        calc_layout.addWidget(clear_contours_btn)
+        
+        tab_widget.addTab(calc_tab, "Calculation")
+        
+        # --- Import/Export Tab (Remains the same) ---
+        io_tab = QWidget()
+        io_layout = QVBoxLayout(io_tab)
+
+        import_btn = QPushButton("Import Sirens (CSV)")
+        import_btn.clicked.connect(self._import_csv_dialog)
+        io_layout.addWidget(import_btn)
+
+        export_btn = QPushButton("Export Sirens (CSV)")
+        export_btn.clicked.connect(self._export_csv_dialog)
+        io_layout.addWidget(export_btn)
+        
+        tab_widget.addTab(io_tab, "Data I/O")
+        
+        layout.addWidget(tab_widget)
+
+    def _setup_status_bar(self):
+        self.status_label = QLabel("System Ready")
+        self.statusBar().addWidget(self.status_label)
+        
+    def update_status(self, message):
+        """Updates the status bar label."""
+        self.status_label.setText(f"Status: {message}")
+    
+    def get_siren_objects(self):
+        """Returns the dictionary of Siren class instances for external use."""
+        return self.siren_objects
+    
+    def get_siren_by_id(self, siren_id):
+        """Returns a specific Siren object by ID, or None if not found."""
+        return next((s for s in self.siren_objects if s.id == siren_id), None)
+
+    def _load_and_send_contours_to_map(self, geojson_filepath, siren):
+        """Reads GeoJSON contour file and sends to JavaScript for display."""
+        try:
+            with open(geojson_filepath, 'r') as f:
+                geojson_string = f.read()
+            
+            # Send to JavaScript
+            self._call_js_method('displayContours', geojson_string, siren.id, siren.name)
+            self.update_status(f"Contours displayed: {os.path.basename(geojson_filepath)}")
+            print(f"✅ Loaded contours from: {geojson_filepath}")
+        except FileNotFoundError:
+            print(f"❌ Contour file not found: {geojson_filepath}")
+            self.update_status(f"Error: Contour file not found")
+        except Exception as e:
+            print(f"❌ Error loading contours: {e}")
+            self.update_status(f"Error loading contours: {e}")
+
+    def _clear_contours(self):
+        """Clears all contour layers from the map."""
+        self._call_js_method('clearContours')
+        self.update_status("Contours cleared from map")
+
+    # --- Data Flow Handlers ---
+    @pyqtSlot(str)
+    def _save_properties_to_js(self, json_updated_data):
+        """Slot connected to the details_editor Save button."""
+        
+        # Parse the updated data
+        updated_data = json.loads(json_updated_data)
+        siren_id = updated_data.get('id')
+        
+        # Update the Siren class instance in the list
+        siren = next((s for s in self.siren_objects if s.id == siren_id), None)
+        if siren:
+            siren.name = updated_data.get('name', siren.name)
+            siren.lat = updated_data.get('lat', siren.lat)
+            siren.lng = updated_data.get('lng', siren.lng)
+            siren.height_ft = updated_data.get('height', siren.height_ft)
+            siren.siren_type = updated_data.get('sirenType', siren.siren_type)
+            
+            # Update source level file if siren type changed
+            siren.source_level_file = self.SIREN_TYPE_FILES.get(siren.siren_type, 'default.csv')
+            
+            print(f"Updated Siren object: {siren}")
+            self.update_status(f"Saved: {siren.name} at ({siren.lat:.6f}, {siren.lng:.6f})")
+        else:
+            print(f"Warning: Siren ID {siren_id} not found in siren_objects list")
+        
+        # Decouple the WebEngine call from the current thread using QTimer
+        QTimer.singleShot(10, lambda: self._execute_js_update(json_updated_data))
+        
+    def _execute_js_update(self, json_updated_data):
+        """Helper to run the JS call after the main thread is clear."""
+        # Ensure we have a valid JSON string
+        try:
+            # Test that it's valid JSON
+            json.loads(json_updated_data)
+            # If valid, call the JS method
+            self._call_js_method('updateSirenProperties', json_updated_data)
+        except json.JSONDecodeError as e:
+            print(f"Error: Invalid JSON data: {e}")
+            print(f"Data received: {json_updated_data}")
+
+    def _call_js_method(self, function_name, *args):
+        """Utility to safely call a JavaScript function."""
+        js_args = []
+        
+        for arg in args:
+            if isinstance(arg, str):
+                # Check if it looks like JSON (starts with { or [)
+                if arg.strip().startswith(('{', '[')):
+                    # It's JSON - escape it properly for JavaScript string literal
+                    # Replace backslashes first, then quotes, then newlines and other control chars
+                    escaped = (arg
+                        .replace('\\', '\\\\')
+                        .replace('"', '\\"')
+                        .replace('\n', '\\n')
+                        .replace('\r', '\\r')
+                        .replace('\t', '\\t'))
+                    js_args.append(f'"{escaped}"')
+                else:
+                    # Regular string - escape and quote
+                    escaped = (arg
+                        .replace('\\', '\\\\')
+                        .replace('"', '\\"')
+                        .replace('\n', '\\n'))
+                    js_args.append(f'"{escaped}"')
+            else:
+                js_args.append(str(arg))
+        
+        js_code = f"{function_name}({', '.join(js_args)});"
+        
+        # For debugging large payloads
+        if function_name == 'displayContours':
+            print(f"Sending displayContours with {len(args[0]) if args else 0} characters")
+        
+        self.web_view.page().runJavaScript(js_code, self._handle_js_callback)
+
+    def _handle_js_callback(self, result):
+        """Placeholder for handling results from JS if needed."""
+        if result is not None:
+            print(f"JS Callback Result: {result}")
+            
+    def _clear_all_sirens(self):
+        """Instructs JS to clear all markers."""
+        self._call_js_method("clearAllMarkers")
+        
+    def _show_siren_properties_dialog(self, siren_data_json):
+        """Loads data into the persistent editor (replaces the old modal dialog)."""
+        try:
+            siren_data = json.loads(siren_data_json)
+            self.details_editor.load_siren_data(siren_data)
+            self.update_status(f"Active siren: {siren_data.get('name', 'Unknown')}")
+        except Exception as e:
+            print(f"Error loading siren data: {e}")
+            self.update_status("Error loading siren data")
+
+    # --- Context Menu Handler (Called from Bridge) ---
+    def show_context_menu(self, menu_items, lat, lng, marker_id, screen_x, screen_y):
+        """Shows the native PyQt context menu at the cursor's screen position."""
+        menu = QMenu(self) 
+        
+        for item in menu_items:
+            action_name = item['action']
+            action = menu.addAction(item['text'])
+            
+            # Connect the action to the dedicated handler
+            action.triggered.connect(lambda checked, 
+                                        action=action_name, 
+                                        lat=lat, 
+                                        lng=lng, 
+                                        marker_id=marker_id: 
+                
+                # Check for the Python-side property editor action
+                (
+                    self._show_siren_properties_dialog(json.dumps(self.siren_data.get(marker_id)))
+                    if action == 'editSirenProperties' and self.siren_data.get(marker_id)
+                    else self._execute_js_action(action, lat, lng, marker_id)
+                )
+            )
+        
+        # 1. Convert the float coordinates to QPoint integers
+        widget_pos = QPoint(int(screen_x), int(screen_y))
+        
+        # 2. Map the widget-relative position to a global screen position
+        global_pos = self.web_view.mapToGlobal(widget_pos)
+        
+        # 3. Display the menu at the cursor's calculated global position
+        menu.exec(global_pos)
+
+    def _execute_js_action(self, action, lat, lng, marker_id):
+        """Executes the final JavaScript command based on the selected menu action."""
+        self._call_js_method(
+            "handleContextMenuAction", 
+            action, 
+            lat, 
+            lng, 
+            marker_id
+        )
+
+    # --- Data Synchronization ---
+    def sync_siren_list(self, json_siren_list):
+        """Updates the internal Python siren list from JS and safely updates GUI."""
+        siren_list = json.loads(json_siren_list)
+        self.siren_data = {s['id']: s for s in siren_list}
+        
+        # Update or create Siren class instances in the list
+        for siren_dict in siren_list:
+            siren_id = siren_dict['id']
+            
+            # Find existing siren in list
+            existing_siren = next((s for s in self.siren_objects if s.id == siren_id), None)
+            
+            if not existing_siren:
+                # Create new Siren object
+                source_file = self.SIREN_TYPE_FILES.get(siren_dict.get('sirenType', 'Type A'), 'default.csv')
+                
+                new_siren = Siren(
+                    name=siren_dict.get('name', 'Unnamed'),
+                    lat=siren_dict.get('lat', 0.0),
+                    lng=siren_dict.get('lng', 0.0),
+                    height_ft=siren_dict.get('height', 50.0),
+                    source_level_file=source_file,
+                    siren_type=siren_dict.get('sirenType', 'Type A'),
+                    siren_id=siren_id
+                )
+                self.siren_objects.append(new_siren)
+                print(f"Created new Siren object: {new_siren}")
+            else:
+                # Update existing Siren object
+                existing_siren.name = siren_dict.get('name', existing_siren.name)
+                existing_siren.lat = siren_dict.get('lat', existing_siren.lat)
+                existing_siren.lng = siren_dict.get('lng', existing_siren.lng)
+                existing_siren.height_ft = siren_dict.get('height', existing_siren.height_ft)
+                existing_siren.siren_type = siren_dict.get('sirenType', existing_siren.siren_type)
+                existing_siren.source_level_file = self.SIREN_TYPE_FILES.get(existing_siren.siren_type, 'default.csv')
+        
+        # Remove Siren objects that no longer exist in JS
+        current_ids = {s['id'] for s in siren_list}
+        self.siren_objects = [s for s in self.siren_objects if s.id in current_ids]
+
+        # Update the siren count label
+        if self.siren_list_label:
+            self.siren_list_label.setText(f"Active Sirens ({len(siren_list)})")
+
+        # Update the siren list in the scrollable text area
+        if self.siren_table_placeholder:
+            if len(siren_list) > 0:
+                summary = "\n".join([
+                    f"• {s['name']}\n  Lat: {s['lat']:.6f}, Lng: {s['lng']:.6f}\n  Height: {s['height']}ft, Type: {s['sirenType']}\n" 
+                    for s in siren_list
+                ])
+                self.siren_table_placeholder.setPlainText(summary)
+            else:
+                self.siren_table_placeholder.setPlainText("No sirens added yet.")
+
+        # Reset the editor if all sirens were removed
+        if len(siren_list) == 0 and hasattr(self, 'details_editor'):
+            self.details_editor.setDisabled(True)
+            self.details_editor.name_input.setText("")
+            self.details_editor.lat_input.setText("")
+            self.details_editor.lng_input.setText("")
+            self.update_status("No sirens on map")
+            
+    # --- Calculation and I/O Logic ---
+    def _launch_calculation(self):
+        """Gathers data and launches the background calculation process."""
+        if not self.siren_objects:
+            QMessageBox.warning(self, "Warning", "Please add at least one siren before calculating.")
+            return
+
+        # Clear existing contours before starting new calculation
+        self._call_js_method('clearContours')
+        self.update_status("Clearing old contours...")
+
+        # Use the Siren objects for calculation
+        parameters = {
+                "grid_spacing_ft": float(self.grid_spacing_input.text()),
+                "calc_distance_mi": float(self.calc_distance_input.text()),
+                "smallest_feature_ac": float(self.feature_size_input.text()),
+                "temperature_c": float(self.temperature_input.text()),
+                "relative_humidity_pct": float(self.humidity_input.text()),
+                "atm_pressure_kpa": float(self.pressure_input.text()),
+                "meteorlogical_factor": float(self.C0_input.text())
+            }        
+        
+        self.update_status(f"Data prepared for {len(self.siren_objects)} sirens. Launching calculation thread...")
+        
+        results =  CalcSirens(self.siren_objects,parameters)
+
+        # Print Siren objects for verification
+        print(f"\n=== Calculation Data ===")
+        for siren in self.siren_objects:
+            print(f"  {siren}")
+
+        print(f"========================\n")
+        
+            # Load and display the generated contours
+        print(f"\n=== Loading Contours ===")
+        for siren in self.siren_objects:
+            # Generate the expected filename
+            base_filename = siren.generate_unique_filename()
+            geojson_path = f"{base_filename}_dba.geojson"
+            
+            print(f"Looking for contour file: {geojson_path}")
+            
+            if os.path.exists(geojson_path):
+                print(f"✅ Found contour file, loading...")
+                self._load_and_send_contours_to_map(geojson_path, siren)
+            else:
+                print(f"❌ Contour file not found: {geojson_path}")
+        
+        print(f"=========================\n")
+
+    def _export_csv_dialog(self):
+        """Opens dialog to save siren data as CSV."""
+        if not self.siren_data:
+            QMessageBox.warning(self, "Warning", "No siren data to export.")
+            return
+
+        file_path, _ = QFileDialog.getSaveFileName(self, "Export Sirens to CSV", "siren_data.csv", "CSV Files (*.csv)")
+        
+        if file_path:
+            try:
+                data = list(self.siren_data.values())
+                df = pd.DataFrame(data)
+                
+                export_df = df.rename(columns={
+                    'name': 'Siren Name',
+                    'lat': 'Lat',
+                    'lng': 'Long',
+                    'sirenType': 'Siren Type',
+                    'height': 'Siren Height'
+                })
+                export_df = export_df[['Siren Name', 'Lat', 'Long', 'Siren Type', 'Siren Height']]
+                
+                export_df.to_csv(file_path, index=False)
+                self.update_status(f"Exported {len(data)} sirens to {file_path}")
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Failed to export CSV: {e}")
+
+    def _import_csv_dialog(self):
+        """Opens dialog to import siren data from CSV."""
+        file_path, _ = QFileDialog.getOpenFileName(self, "Import Sirens from CSV", "", "CSV Files (*.csv)")
+        
+        if file_path:
+            msg = QMessageBox()
+            msg.setWindowTitle("Import Options")
+            msg.setText("How should existing sirens be handled?")
+            msg.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel)
+            
+            btn_yes = msg.button(QMessageBox.StandardButton.Yes)
+            btn_yes.setText("Start Over")
+            
+            btn_no = msg.button(QMessageBox.StandardButton.No)
+            btn_no.setText("Add to Existing")
+
+            ret = msg.exec()
+            
+            if ret == QMessageBox.StandardButton.Cancel:
+                return
+
+            try:
+                df = pd.read_csv(file_path)
+                
+                required_cols = ['Siren Name', 'Lat', 'Long', 'Siren Type', 'Siren Height']
+                if not all(col in df.columns for col in required_cols):
+                    raise ValueError("CSV is missing required headers: Siren Name, Lat, Long, Siren Type, Siren Height.")
+                
+                df = df[['Siren Name', 'Lat', 'Long', 'Siren Type', 'Siren Height']]
+                df = df.rename(columns={
+                    'Siren Name': 'name',
+                    'Lat': 'lat',
+                    'Long': 'lng',
+                    'Siren Type': 'sirenType',
+                    'Siren Height': 'height'
+                })
+                
+                import_data = df.to_dict('records')
+
+                if ret == QMessageBox.StandardButton.Yes: 
+                    self._call_js_method("clearAllMarkers")
+                
+                json_data = json.dumps(import_data)
+                self._call_js_method("importSirensFromCSV", json_data)
+                
+                tab_widget = self.control_widget.findChild(QTabWidget)
+                if tab_widget:
+                    tab_widget.setCurrentIndex(1) # Index 1 is the Calculation tab
+
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Failed to import CSV: {e}")

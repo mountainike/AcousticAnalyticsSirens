@@ -5,9 +5,9 @@ from geopy.distance import geodesic
 import scipy
 from scipy.spatial.distance import euclidean
 
-#These functions compute the ground attenuation based on ISO 9612 Part 2 (2024)
+#These functions computed the ground attenuation based on ISO 9612 Part 2 (2024)
 
-def calcAtten(src, rec, study_area):
+def calcGndAtten(src, rec, study_area):
 #   src is the position of the source in [x, y, z]
 #   rec is the position of the reciever in [x, y, z]
 #   imp_raster is a rasterio object of the acoustic impedance factor (0.0 to 1.0) where 0.0 is soft ground and 1.0 is hard ground
@@ -75,7 +75,9 @@ def calcAtten(src, rec, study_area):
         AttenMid=eval(Am[i])
         AgrPrime = AttenSrc + AttenRec + AttenMid
 
-        Agr.append(-10*math.log10(1+(10**(-AgrPrime/10)-1)*Kgeo))
+        Agr_final = (-10*math.log10(1+(10**(-AgrPrime/10)-1)*Kgeo))
+
+        Agr.append(max(0,Agr_final))
 
 #    print (Agr)
     return Agr

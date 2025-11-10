@@ -1,0 +1,56 @@
+import json
+from PyQt6.QtCore import QObject, pyqtSlot, pyqtSignal
+
+# --- PyQt/JavaScript Communication Bridge ---
+# This class acts as the Python side of the communication bridge.
+class WebChannelBridge(QObject):
+    # Signals (Python -> JavaScript): Python uses these to send commands/data to the map
+    sirenListUpdated = pyqtSignal(str)
+    contextMenuRequested = pyqtSignal(str, float, float, str)
+    statusUpdated = pyqtSignal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.main_window = parent
+
+    @pyqtSlot(str)
+    def sirenPropertiesReceived(self, siren_json):
+        """Receives request from JS to show properties and forwards to the main window."""
+        self.main_window._show_siren_properties_dialog(siren_json)
+
+    @pyqtSlot(str)
+    def statusUpdated(self, message):
+        """Receives status messages from JavaScript."""
+        self.main_window.update_status(message)
+
+    @pyqtSlot()
+    def mapReady(self):
+        """Called by JavaScript when the map and bridge are fully loaded."""
+        self.main_window.update_status("Map initialized. Right-click to add a siren.")
+        self.main_window.clear_btn.setEnabled(True)
+
+    @pyqtSlot(str, float, float, str, float, float)
+    def showContextMenu(self, json_menu_items, lat, lng, marker_id, screen_x, screen_y):
+        """Receives context menu request and shows custom Python context menu."""
+        menu_items = json.loads(json_menu_items)
+        self.main_window.show_context_menu(menu_items, lat, lng, marker_id, screen_x, screen_y)
+    
+    @pyqtSlot(str)
+    def sirenRemoved(self, siren_id):
+        """Called when a siren is removed in JavaScript."""
+        self.main_window.update_status(f"Siren ID {siren_id} removed.")
+        
+    @pyqtSlot(float, float)
+    def sirenMoveCompleted(self, lat, lng):
+        """Called when a siren has finished being dragged on the map."""
+        self.main_window.update_status(f"Siren moved to {lat:.4f}, {lng:.4f}")
+        
+    @pyqtSlot(str, float, float)
+    def markerMoved(self, siren_id, lat, lng):
+        """Called constantly while a marker is being dragged."""
+        self.main_window.update_status(f"Siren ID {siren_id} dragged to: {lat:.4f}, {lng:.4f}")
+
+    @pyqtSlot(str)
+    def sirenListUpdated(self, json_siren_list):
+        """Called by JavaScript whenever the full list of siren properties is updated."""
+        self.main_window.sync_siren_list(json_siren_list)
