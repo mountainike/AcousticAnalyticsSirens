@@ -54,3 +54,13 @@ class WebChannelBridge(QObject):
     def sirenListUpdated(self, json_siren_list):
         """Called by JavaScript whenever the full list of siren properties is updated."""
         self.main_window.sync_siren_list(json_siren_list)
+
+    @pyqtSlot()
+    def exportContours(self):
+        """Handles contour export request from JavaScript."""
+        self.main_window._export_contours_dialog()
+
+    @pyqtSlot()
+    def _clear_contours(self):
+        """Called when user confirms removal of all contours"""
+        print("All contours cleared by user")        

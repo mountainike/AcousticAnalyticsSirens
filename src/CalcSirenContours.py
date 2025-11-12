@@ -37,20 +37,22 @@ def CalcSirens(siren_list: List[Siren], parameters: dict):
     study_area = StudyArea(LL_COORD, UR_COORD)
     
     # 1. Extract parameters from GUI inputs (converted to meters)
-    polar_res_meters = parameters['grid_spacing_ft'] * FEET_TO_METERS
-    max_distance_meters = parameters['calc_distance_mi'] * 1609.34 # Convert miles to meters (1 mi = 1609.34m)
-    
+    polar_res_meters = parameters['grid_spacing_m'] 
+    max_distance_meters = parameters['calc_distance_m'] 
+    grid_height_meters = parameters['grid_height_m']    
     temp_c = parameters['temperature_c']
     relhum = parameters['relative_humidity_pct']
     atm_press = parameters['atm_pressure_kpa']
     C0 = parameters['meteorlogical_factor']
 
-    #polar_res_meters = grid_res * FEET_TO_METERS
-    #max_distance_meters = calc_dist * 1609.34 # Convert miles to meters (1 mi = 1609.34m)
-
-
+    siren_counter = 0
+    total_sirens = len(siren_list)
     # 2. Iterate through each siren and generate the grid
     for siren in siren_list:
+        #Update the counter for the dialog
+        siren_counter +=1
+        counter_text = print(f"Computing siren {siren_counter} out of {total_sirens}.")
+
         # Clear previous acoustic results to prepare for new data (as requested)
         siren.acoustic_results = None 
         siren.analysis_points = None
@@ -60,10 +62,7 @@ def CalcSirens(siren_list: List[Siren], parameters: dict):
         src = [siren.lat, siren.lng, siren.height_ft * FEET_TO_METERS]
 
         # A. Create the polar grid (populates siren.analysis_points)
-        siren.create_polar_grid(
-            polar_res_meters=polar_res_meters,
-            max_distance_meters=max_distance_meters
-        )
+        siren.create_polar_grid(polar_res_meters, grid_height_meters,max_distance_meters)
         
         # B. Placeholder for elevation and propagation calculations
         if siren.analysis_points:
@@ -83,9 +82,9 @@ def CalcSirens(siren_list: List[Siren], parameters: dict):
 
                 #Compute the insertion loss
                 Dz = np.array(ScreeningAtten.calcScreen(src, rec, study_area))   #This computes the insertion loss
+                
                 #Now compute the barrier attenuation
-                Abar = Dz - Agr  #This is the final calculation of Abar...
-                Abar = np.maximum(0, Abar)  #Now force the barrier attenuation to be >= 0
+                Abar = Dz - np.maximum(0, Agr)  #This is the final calculation of Abar...
 
                 Amisc = np.array([0]*8)
                 Aatm = np.array(Aatm_per_meter)*distance_3d_m

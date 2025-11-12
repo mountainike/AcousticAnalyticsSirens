@@ -5,7 +5,7 @@
       "name": "Python: Debug classTest",
       "type": "python",
       "request": "launch",
-      "program": "${workspaceFolder}/src/calc_one_siren.py",
+      "program": "${workspaceFolder}/src/main.py",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": true

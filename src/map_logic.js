@@ -346,7 +346,7 @@ function addSiren(lat, lng, name = null, height = null, sirenType = null) {
     const newMarker = new google.maps.marker.AdvancedMarkerElement({
         position: { lat: lat, lng: lng },
         map: map,
-        title: sirenData.name,
+        title: String(sirenData.name), // This allows us to accept numbers as siren names
         content: markerContent,
         gmpDraggable: false // Start as NOT draggable - only draggable when "Move Siren" is selected
     });
@@ -387,7 +387,7 @@ function updateSirenProperties(jsonUpdatedData) {
             marker.sirenData = { ...marker.sirenData, ...updatedData };
             
             // 2. Update the visual title on the map
-            marker.title = updatedData.name;
+            marker.title = String(updatedData.name);
             
             // 3. Update marker position if lat/lng changed
             const newPosition = { lat: updatedData.lat, lng: updatedData.lng };
@@ -452,10 +452,15 @@ function clearAllMarkers() {
 function clearContours() {
     if (contourLayers.length > 0) {
         contourLayers.forEach(layer => {
-            layer.setMap(null); // Remove from map
+            layer.layer.setMap(null); // Remove from map
         });
         contourLayers = []; // Clear the array
         console.log("All contour layers cleared.");
+        
+        // Close the control dialog since there are no contours
+        if (contourControlDialog) {
+            contourControlDialog.style.display = 'none';
+        }
     } else {
         console.log("No contour layers to clear.");
     }
@@ -500,8 +505,8 @@ function syncSirenListWithPython() {
 let contourLayers = [];  // Array of {sirenId, level, layer}
 
 /**
+ * Enhanced displayContours function with improved rendering
  * Loads a GeoJSON string received from the Python backend and displays it as contours.
- * Displays contours with metadata for control dialog
  * @param {string} geojsonString - The GeoJSON data
  * @param {string} sirenId - ID of the siren these contours belong to
  * @param {string} sirenName - Name of the siren
@@ -541,7 +546,18 @@ function displayContours(geojsonString, sirenId, sirenName) {
                 features: featuresByLevel[level]
             });
             
-            // Attach to map
+            // Set styling BEFORE attaching to map
+            const color = getColorForLevel(levelNum);
+            dataLayer.setStyle({
+                fillColor: color,
+                strokeWeight: 1,
+                strokeColor: color,
+                fillOpacity: 0.5,
+                strokeOpacity: 0.5,
+                zIndex: Math.round(levelNum)
+            });
+            
+            // Attach to map immediately
             dataLayer.setMap(map);
             
             // Store with metadata
@@ -553,25 +569,30 @@ function displayContours(geojsonString, sirenId, sirenName) {
                 visible: true
             });
             
-            // Set styling for this level
-            const color = getColorForLevel(levelNum);
-            dataLayer.setStyle({
-                fillColor: color,
-                strokeWeight: 1,
-                strokeColor: color,
-                fillOpacity: 0.5,
-                strokeOpacity: 0.5,
-                zIndex: Math.round(levelNum)
-            });
-            
             console.log(`Created layer for ${sirenName} at ${level} dB with color ${color}`);
         });
         
         console.log(`Contours loaded successfully. Total layers: ${contourLayers.length}`);
         
-        // Update the control dialog
-        updateContourControls();
-        
+        // Use multiple requestAnimationFrame calls to ensure rendering completes
+        requestAnimationFrame(function() {
+            requestAnimationFrame(function() {
+                // Update the control dialog
+                updateContourControls();
+                
+                // Force multiple refresh attempts
+                refreshMap();
+                
+                // Add a delayed refresh as backup
+                setTimeout(function() {
+                    refreshMap();
+                    console.log('Delayed map refresh executed');
+                }, 100);
+                
+                console.log(`Rendering complete for ${sirenName}`);
+            });
+        });
+
     } catch (e) {
         console.error("Error displaying GeoJSON contours:", e.message);
         console.error("Stack:", e.stack);
@@ -627,6 +648,37 @@ function updateContourControls() {
     updateContourControlTree(sirenContourData);
 }
 
+/**
+ * Forces the map to refresh its rendering
+ * Enhanced version with multiple refresh strategies
+ */
+function refreshMap() {
+    if (!map) {
+        console.log('Cannot refresh: map not initialized');
+        return;
+    }
+    
+    console.log('Forcing map refresh...');
+    
+    // Strategy 1: Trigger resize event
+    google.maps.event.trigger(map, 'resize');
+    
+    // Strategy 2: Force a slight pan to trigger redraw
+    const center = map.getCenter();
+    map.panBy(0, 0); // Pan by 0 pixels forces a redraw
+    
+    // Strategy 3: Briefly toggle zoom (commented out as it's more disruptive)
+    // const currentZoom = map.getZoom();
+    // map.setZoom(currentZoom + 0.0001);
+    // setTimeout(() => map.setZoom(currentZoom), 10);
+    
+    // Strategy 4: Force idle event
+    google.maps.event.trigger(map, 'idle');
+    
+    console.log('Map refresh completed');
+}
+
+
 // --- CSV IMPORT UTILITIES (Called by Python after file read) ---
 
 /**
@@ -636,15 +688,35 @@ function updateContourControls() {
 function importSirensFromCSV(jsonSirenList) {
     try {
         const sirenList = JSON.parse(jsonSirenList);
-        
+
+        // --- NEW: Initialize LatLngBounds object ---
+        const bounds = new google.maps.LatLngBounds();        
+
         // Clear map if starting over (Python handles the clearAllMarkers command explicitly)
         // Here we just add the new sirens
         
         sirenList.forEach(siren => {
             // Note: The CSV headers are mapped to the sirenData properties in Python
             addSiren(siren.lat, siren.lng, siren.name, siren.height, siren.sirenType);
+            console.log('trying to add a siren')
+            // Extend the bounds to include this new siren's location
+            bounds.extend({ lat: siren.lat, lng: siren.lng });            
         });
         
+        // Fit the map view to the bounds of the imported sirens ---
+        if (!bounds.isEmpty()) {
+            map.fitBounds(bounds);
+            //  Check and enforce max zoom level ---
+            const listener = google.maps.event.addListener(map, "idle", function() {
+                // Ensure the map doesn't zoom in closer than MAX_IMPORT_ZOOM (15)
+                if (map.getZoom() > 12) {
+                    map.setZoom(12);
+                }
+                // Remove the listener immediately after running once
+                google.maps.event.removeListener(listener);
+            });            
+        }
+
         console.log(`Successfully imported and added ${sirenList.length} sirens.`);
 
     } catch (e) {

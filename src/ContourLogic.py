@@ -14,7 +14,7 @@ from shapely.ops import transform
 
 def generate_siren_contours(
     siren: Siren,
-    contour_band: str = 'dBA',
+    contour_band: str = 'dBC',
     resolution_m: float = 20.0,
     buffer_m: float = 100.0,
     levels: List[float] = list(range(40, 139, 5))
@@ -206,38 +206,36 @@ def _calculate_area_m2(polygon_wgs84: Polygon) -> float:
 # --- 2. Main Extraction and File Output Function (UTM-Compliant) ---
 
 def output_contours_to_gis_v3_10(
-        
     grid_x: np.ndarray, 
     grid_y: np.ndarray, 
     grid_z: np.ndarray, 
     levels: List[float],
     input_crs: str, 
-    output_base_name: str = 'contours_utm',  #Maybe change this string to lat/long?
+    output_base_name: str = 'contours_utm',
     min_area_sq_meters: float = 0.0
 ) -> List[Dict[str, Any]]:
     
     features = []
-    unique_geometries = set()
     
     # Create transformer from UTM to WGS84
     from pyproj import Transformer
+    from shapely.ops import unary_union
     transformer = Transformer.from_crs(input_crs, "EPSG:4326", always_xy=True)
 
-    # 1. Generate Contours (Headless) - Logic remains the same
-    # Matplotlib imports and calls need to be handled here.
-    # Note: Using plt.close(fig) to prevent memory leaks in the headless environment.
+    # 1. Generate Contours
     fig, ax = plt.subplots()
     CS = ax.contourf(grid_x, grid_y, grid_z, levels=levels, cmap='viridis')
     plt.close(fig)
 
-    # 2. Access and Iterate over Filled Regions (Matplotlib 3.10 Fix)
+    # 2. Collect all polygons by level (including higher levels)
+    polygons_by_level = {}  # {level: [list of shapely polygons in UTM]}
+
+    # First pass: extract all polygons
     if not hasattr(CS, '_paths'):
-        print("ERROR: CS object lacks the '_paths' attribute. Cannot extract polygons.")
+        print("ERROR: CS object lacks the '_paths' attribute.")
         return features
 
-    filled_path_collections = CS._paths
-
-    for i, collection in enumerate(filled_path_collections):
+    for i, collection in enumerate(CS._paths):
         z_value = CS.levels[i]
         
         try:
@@ -245,52 +243,56 @@ def output_contours_to_gis_v3_10(
         except AttributeError:
             paths = [collection]
         
-        for path in paths: 
-            list_of_ring_vertices = path.to_polygons() 
+        for path in paths:
+            list_of_ring_vertices = path.to_polygons()
             
-            # --- Polygon Reconstruction ---
-            exterior_coords = None
-            interior_coords = []
-
             for ring_vertices in list_of_ring_vertices:
-                current_ring = [tuple(v) for v in ring_vertices]
-                
-                # Check if the ring is the exterior (usually the first one) or an interior hole
-                # Matplotlib's path.to_polygons() does not explicitly label exterior/interior, 
-                # so we rely on the order provided: first is exterior, subsequent are holes.
-                if exterior_coords is None:
-                    exterior_coords = current_ring
-                else:
-                    interior_coords.append(current_ring)
-            
-            # 3. Filter and Store Polygons
-            if exterior_coords:
-                # Create Shapely Polygon in UTM coordinates
-                polygon_utm = Polygon(exterior_coords)  # REMOVED interior_coords parameter
-                polygon_wkt = polygon_utm.wkt
-                
-                # Remove duplicate geometries
-                if polygon_wkt not in unique_geometries:
-                    
-                    # Area calculation is simple in UTM (meters)
-                    area_m2 = abs(polygon_utm.area)
-                    
-                    if area_m2 >= min_area_sq_meters:
-                        unique_geometries.add(polygon_wkt)
-                        
-                        polygon_wgs84 = transform(transformer.transform, polygon_utm)
+                coords = [tuple(v) for v in ring_vertices]
+                if len(coords) >= 3:  # Valid polygon needs at least 3 points
+                    poly = Polygon(coords)
+                    if z_value not in polygons_by_level:
+                        polygons_by_level[z_value] = []
+                    polygons_by_level[z_value].append(poly)
 
-                        features.append({
-                            'geometry': polygon_wgs84,
-                            'properties': {
-                                'Z_LEVEL': float(z_value),
-                                'AREA_M2': round(area_m2, 2)
-                            }
-                        })
+    # Second pass: merge each level with all higher levels
+    sorted_levels = sorted(polygons_by_level.keys())
+
+    for level in sorted_levels:
+        # Collect this level and all higher levels
+        polys_to_merge = []
+        for higher_level in sorted_levels:
+            if higher_level >= level:
+                polys_to_merge.extend(polygons_by_level[higher_level])
+        
+        # Merge into single geometry (handles overlaps)
+        if polys_to_merge:
+            merged_utm = unary_union(polys_to_merge)
+            
+            from shapely.geometry import MultiPolygon
+            if merged_utm.geom_type == 'Polygon':
+                merged_utm = MultiPolygon([merged_utm])
+
+            # Convert to WGS84
+            polygon_wgs84 = transform(transformer.transform, merged_utm)
+            
+            # Calculate total area
+            if merged_utm.geom_type == 'Polygon':
+                area_m2 = abs(merged_utm.area)
+            else:  # MultiPolygon
+                area_m2 = sum(abs(poly.area) for poly in merged_utm.geoms)
+            
+            if area_m2 >= min_area_sq_meters:
+                features.append({
+                    'geometry': polygon_wgs84,
+                    'properties': {
+                        'Z_LEVEL': float(level),
+                        'AREA_M2': round(area_m2, 2)
+                    }
+                })
 
     # 4. Define Schema and CRS for File Output
     schema = {
-        'geometry': 'Polygon',
+        'geometry': 'MultiPolygon',
         'properties': {'Z_LEVEL': 'float', 'AREA_M2': 'float'}
     }
     

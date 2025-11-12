@@ -120,16 +120,6 @@ def caclBarrier(screening_path_points, lambda_vals):
         #Kmet = math.exp((-1/2000)*math.sqrt((max(dss,dsr)+e)*min(dss,dsr)*d/(2*(z - zmin))))  # Equation 21
         #Dz.append(10* math.log10(1+(2+((C2*C3*z)/wavelength))*Kmet))
 
-    #Limit the attenuation to 20 dB for single edge diffraction and 25 for all other cases
- #   Dz = np.array(Dz)
- #   if e==0:
-        #We have a single diffraction edge
- #       Dz=min(20,Dz)
- #   else:
-        #We have multiple diffraction edges
- #       Dz=min(25,Dz)
-
- #   print(Dz)
     return Dz
     
 def pathLength(points_array, wavelength):

@@ -40,6 +40,9 @@ class Siren:
         # Core property for analysis: Link to the source sound file/characteristics
         self.source_level_file: str = source_level_file
         
+        # Load source levels from file into dictionary
+        self.source_levels: Dict[float, float] = self._load_source_levels(source_level_file)
+
         # --- Analysis Data (Populated after Calculation) ---
         # Stores the list of analysis points (Lat, Lon, Z_AGL) used by the propagation program.
         self.analysis_points: Optional[List[AnalysisPoint]] = None
@@ -153,3 +156,45 @@ class Siren:
             # Join the subdirectory with the filename using os.path.join
             # This correctly handles path separators for all operating systems
             return os.path.join('GIS_out', filename_prefix)
+    
+    def _load_source_levels(self, source_level_file: str) -> Dict[float, float]:
+        """
+        Loads source level data from a CSV file and returns a dictionary
+        mapping frequency (Hz) to sound level (dB).
+        
+        Args:
+            source_level_file: Path to the CSV file containing source levels.
+                            First row: frequencies, Second row: sound levels
+        
+        Returns:
+            Dictionary mapping frequency to sound level {freq: level}
+        
+        Raises:
+            FileNotFoundError: If the source level file doesn't exist
+            ValueError: If the CSV file doesn't have exactly 2 rows
+        """
+        import csv
+        
+        try:
+            with open(source_level_file, 'r') as f:
+                reader = csv.reader(f)
+                rows = list(reader)
+                
+                if len(rows) != 2:
+                    raise ValueError(f"Source level file must have exactly 2 rows (frequencies and levels), found {len(rows)}")
+                
+                frequencies = [float(val) for val in rows[0]]
+                levels = [float(val) for val in rows[1]]
+                
+                if len(frequencies) != len(levels):
+                    raise ValueError(f"Mismatch between frequencies ({len(frequencies)}) and levels ({len(levels)})")
+                
+                # Create dictionary mapping frequency to level
+                source_level_dict = dict(zip(frequencies, levels))
+                
+                return source_level_dict
+                
+        except FileNotFoundError:
+            raise FileNotFoundError(f"Source level file not found: {source_level_file}")
+        except ValueError as e:
+            raise ValueError(f"Error parsing source level file: {e}")    

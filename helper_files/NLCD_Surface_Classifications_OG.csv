@@ -1,0 +1,18 @@
+NLCD Classification,ISO 9613 designation,Description
+            24,1, Developed High Intensity (80-100% Imp.) -> High Impedance (Hard)
+            23,0.75, Developed Medium Intensity (50-79% Imp.) -> Medium-High Impedance
+            22,0.4, Developed Low Intensity (20-49% Imp.) -> Medium Impedance
+            21,0.1, Developed Open Space (<20% Imp.) -> Low Impedance (Mostly Soft)
+            41,0.05, Deciduous Forest
+            42,0.05, Evergreen Forest
+            43,0.05, Mixed Forest
+            52,0.1, Shrub/Scrub
+            71,0, Grassland/Herbaceous (Fully Soft/Pervious)
+            81,0, Pasture/Hay
+            82,0.1, Cultivated Crops (Slightly harder due to tilling/bare ground)
+            90,0, Woody Wetlands
+            95,0, Emergent Herbaceous Wetlands
+            11,1, Open Water (Fully Reflective/Hard for acoustic waves)
+            12,1, Perennial Ice/Snow
+            31,0.85, Barren Land (Rock/Sand/Clay) -> High Impedance
+            0,0,No data

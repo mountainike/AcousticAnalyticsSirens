@@ -10,14 +10,21 @@ let contourVisibilityState = {}; // Stores visibility state for each siren/level
  * Creates and shows the floating contour control dialog
  */
 function createContourControlDialog() {
-    // Check if dialog already exists
-    if (contourControlDialog) {
-        contourControlDialog.style.display = 'block';
-            console.log("Console already exists?");
-
+    // Check if dialog already exists AND is in the DOM
+    if (contourControlDialog && document.body.contains(contourControlDialog)) {
+        contourControlDialog.style.display = 'flex';
+        console.log("Dialog already exists, showing it");
         return;
     }
-    console.log("inside createContourControl");
+    
+    // If contourControlDialog exists but is not in DOM, clear the reference
+    if (contourControlDialog) {
+        console.log("Dialog reference exists but not in DOM, recreating");
+        contourControlDialog = null;
+    }
+    
+    console.log("Creating new contour control dialog");
+    
     // Create the dialog container
     contourControlDialog = document.createElement('div');
     contourControlDialog.id = 'contour-control-dialog';
@@ -25,7 +32,7 @@ function createContourControlDialog() {
         position: fixed;
         top: 100px;
         right: 20px;
-        width: 300px;
+        width: 180px;
         max-height: 500px;
         background: white;
         border: 2px solid #333;
@@ -71,28 +78,191 @@ function createContourControlDialog() {
         flex-grow: 1;
     `;
     
-    //Add an 'Export Contours' button to the bottom of the dialog
-    //First, create the button.
-    //const exportContours = document.createElement('button');
-    //exportContours.textContent = 'Export Contours'; // Set the button's text
-    //exportContours.classList.add('export-button'); // Add a CSS class for styling
-    //exportContours.setAttribute('type', 'button'); // Set the button type
+    // Create footer with export button
+    const footer = document.createElement('div');
+    footer.style.cssText = `
+        padding: 10px;
+        border-top: 1px solid #ddd;
+        background: #f9f9f9;
+    `;
 
+    const exportBtn = document.createElement('button');
+    exportBtn.textContent = 'Export Contours';
+    exportBtn.style.cssText = `
+        width: 100%;
+        padding: 8px;
+        background: #4A90E2;
+        color: white;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+        font-weight: bold;
+    `;
+
+    exportBtn.addEventListener('click', function() {
+        // Call Python to open save dialog
+        pyqtBridge.exportContours();
+    });
+
+    exportBtn.addEventListener('mouseenter', function() {
+        this.style.background = '#357ABD';
+    });
+
+    exportBtn.addEventListener('mouseleave', function() {
+        this.style.background = '#4A90E2';
+    });
+
+    footer.appendChild(exportBtn);
 
     // Assemble dialog
     contourControlDialog.appendChild(header);
     contourControlDialog.appendChild(content);
+    contourControlDialog.appendChild(footer);    
     document.body.appendChild(contourControlDialog);
     
     // Make dialog draggable
     makeDialogDraggable(contourControlDialog, header);
     
-    // Close button functionality
+    // Close button functionality with warning
     document.getElementById('close-contour-dialog').addEventListener('click', function() {
-        contourControlDialog.style.display = 'none';
+        showCloseWarningDialog();
     });
     
     console.log('Contour control dialog created');
+}
+
+/**
+ * Shows a warning dialog when user attempts to close the contour controls
+ */
+function showCloseWarningDialog() {
+    // Create modal overlay
+    const overlay = document.createElement('div');
+    overlay.style.cssText = `
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(0, 0, 0, 0.5);
+        z-index: 2000;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+    `;
+    
+    // Create warning dialog
+    const warningDialog = document.createElement('div');
+    warningDialog.style.cssText = `
+        background: white;
+        padding: 20px;
+        border-radius: 8px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+        max-width: 400px;
+        font-family: Arial, sans-serif;
+    `;
+    
+    // Warning content
+    warningDialog.innerHTML = `
+        <div style="margin-bottom: 15px;">
+            <div style="color: #d9534f; font-size: 24px; margin-bottom: 10px;">⚠️ Warning</div>
+            <p style="margin: 0; color: #333; line-height: 1.5;">
+                Closing this dialog will remove all contours from the map. 
+                This action cannot be undone.
+            </p>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+            <button id="cancel-close" style="
+                padding: 8px 16px;
+                background: #6c757d;
+                color: white;
+                border: none;
+                border-radius: 4px;
+                cursor: pointer;
+                font-weight: bold;
+            ">Cancel</button>
+            <button id="confirm-close" style="
+                padding: 8px 16px;
+                background: #d9534f;
+                color: white;
+                border: none;
+                border-radius: 4px;
+                cursor: pointer;
+                font-weight: bold;
+            ">Remove All Contours</button>
+        </div>
+    `;
+    
+    overlay.appendChild(warningDialog);
+    document.body.appendChild(overlay);
+    
+    // Button hover effects
+    const cancelBtn = document.getElementById('cancel-close');
+    const confirmBtn = document.getElementById('confirm-close');
+    
+    cancelBtn.addEventListener('mouseenter', function() {
+        this.style.background = '#5a6268';
+    });
+    cancelBtn.addEventListener('mouseleave', function() {
+        this.style.background = '#6c757d';
+    });
+    
+    confirmBtn.addEventListener('mouseenter', function() {
+        this.style.background = '#c9302c';
+    });
+    confirmBtn.addEventListener('mouseleave', function() {
+        this.style.background = '#d9534f';
+    });
+    
+    // Cancel button - just close the warning dialog
+    cancelBtn.addEventListener('click', function() {
+        document.body.removeChild(overlay);
+    });
+    
+    // Confirm button - remove all contours and close everything
+    confirmBtn.addEventListener('click', function() {
+        removeAllContours();
+        document.body.removeChild(overlay);
+        contourControlDialog.style.display = 'none';
+    });
+    
+    // Click outside to cancel
+    overlay.addEventListener('click', function(e) {
+        if (e.target === overlay) {
+            document.body.removeChild(overlay);
+        }
+    });
+}
+
+/**
+ * Removes all contours from the map and clears the contour layers array
+ */
+function removeAllContours() {
+    console.log(`Removing all contours. Total layers to remove: ${contourLayers.length}`);
+    
+    // Remove each layer from the map
+    contourLayers.forEach(function(layerInfo) {
+        layerInfo.layer.setMap(null);
+    });
+    
+    // Clear the array
+    const removedCount = contourLayers.length;
+    contourLayers = [];
+    
+    console.log(`Successfully removed ${removedCount} contour layers from map`);
+    
+    // Remove the dialog from the DOM completely so it can be recreated fresh next time
+    if (contourControlDialog) {
+        if (contourControlDialog.parentNode) {
+            contourControlDialog.parentNode.removeChild(contourControlDialog);
+            console.log('Contour control dialog removed from DOM');
+        }
+        contourControlDialog = null;
+    }
+    
+    // Optionally notify Python backend
+    if (pyqtBridge && pyqtBridge.contoursCleared) {
+        pyqtBridge.contoursCleared();
+    }
 }
 
 /**
@@ -134,6 +304,9 @@ function updateContourControlTree(sirenContourData) {
     if (!contourControlDialog) {
         createContourControlDialog();
     }
+    
+    // Make sure dialog is visible when updating
+    contourControlDialog.style.display = 'flex';
     
     const content = document.getElementById('contour-control-content');
     content.innerHTML = ''; // Clear existing content
@@ -187,6 +360,7 @@ function updateContourControlTree(sirenContourData) {
             margin-left: 25px;
             margin-top: 5px;
         `;
+        siren.levels.reverse();
         
         // Create checkbox for each level
         siren.levels.forEach(function(level) {
@@ -219,7 +393,7 @@ function updateContourControlTree(sirenContourData) {
             });
             
             const levelLabel = document.createElement('span');
-            levelLabel.textContent = `${level} dB`;
+            levelLabel.textContent = `${level} dBC`;
             levelLabel.style.cursor = 'pointer';
             
             // FIXED: Click label to toggle checkbox
@@ -321,40 +495,6 @@ function getColorForLevel(level) {
     if (level >= 50) return '#00FF00';
     if (level >= 40) return '#00CED1';
     return '#0000FF';
-}
-
-/**
- * Toggles visibility of all contours for a specific siren
- */
-function toggleSirenVisibility(sirenId, isVisible) {
-    // Find all layers for this siren and toggle them
-    contourLayers.forEach(function(layerInfo) {
-        if (layerInfo.sirenId === sirenId) {
-            layerInfo.layer.setMap(isVisible ? map : null);
-        }
-    });
-    
-    // Update all level checkboxes
-    const levelCheckboxes = document.querySelectorAll(`input[id^="contour-${sirenId}-"]`);
-    levelCheckboxes.forEach(function(checkbox) {
-        checkbox.checked = isVisible;
-    });
-    
-    console.log(`Toggled siren ${sirenId} visibility: ${isVisible}`);
-}
-
-/**
- * Toggles visibility of a specific contour level for a siren
- */
-function toggleContourVisibility(sirenId, level, isVisible) {
-    // Find the specific layer and toggle it
-    contourLayers.forEach(function(layerInfo) {
-        if (layerInfo.sirenId === sirenId && layerInfo.level === level) {
-            layerInfo.layer.setMap(isVisible ? map : null);
-        }
-    });
-    
-    console.log(`Toggled contour ${sirenId} level ${level} visibility: ${isVisible}`);
 }
 
 /**

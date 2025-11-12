@@ -4,11 +4,12 @@ import sys
 import os
 import json
 import pandas as pd
+import geopandas as gpd
 import re
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QDockWidget, QWidget, QVBoxLayout, 
     QPushButton, QLabel, QLineEdit, QComboBox, QMessageBox, QFileDialog, 
-    QTabWidget, QFormLayout, QHBoxLayout, QMenu, QSpinBox, QGroupBox
+    QTabWidget, QFormLayout, QHBoxLayout, QMenu, QSpinBox, QGroupBox, QFrame
 )
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -17,6 +18,10 @@ from PyQt6.QtWebChannel import QWebChannel
 from bridge import WebChannelBridge # Import the communication bridge
 from SirenClass import Siren # Import the Siren class
 from CalcSirenContours import CalcSirens
+from siren_type_loader import load_siren_types_from_folder
+
+import warnings
+warnings.filterwarnings('error') 
 
 # Conversion Constants (Used internally for display/storage consistency)
 FEET_TO_METERS = 0.3048
@@ -149,7 +154,6 @@ class SirenDetailsEditor(QWidget):
         else:
             self.setDisabled(True)
 
-
 # --- Main Application Window ---
 class SirenAnalysisApp(QMainWindow):
     def __init__(self):
@@ -158,16 +162,11 @@ class SirenAnalysisApp(QMainWindow):
         self.setGeometry(100, 100, 1200, 800)
         
         self.siren_objects = [] # Stores Siren class in a list
+
         self.siren_data = {} # Stores dictionary representations for JS sync
-        self.SIREN_TYPES = ['Type A', 'Type B', 'Type C', 'Type D'] # Defined for dialog
-        
-        # Mapping of siren types to source level files
-        self.SIREN_TYPE_FILES = {
-            'Type A': 'Sirens/type_a_source.csv',
-            'Type B': 'Sirens/type_b_source.csv',
-            'Type C': 'Sirens/type_c_source.csv',
-            'Type D': 'Sirens/type_d_source.csv'
-        }
+
+        # Load the available sirens from the appropriate folder
+        self.SIREN_TYPES, self.SIREN_TYPE_FILES = load_siren_types_from_folder()
         
         # 1. Load HTML and inject JS (The security fix)
         self.combined_html = self._load_html_content_from_file_system()
@@ -340,15 +339,26 @@ class SirenAnalysisApp(QMainWindow):
         calc_tab = QWidget()
         calc_layout = QFormLayout(calc_tab)
         
-        self.grid_spacing_input = QLineEdit("1000")
-        calc_layout.addRow("Grid Spacing (feet):", self.grid_spacing_input)
+        self.grid_spacing_input = QLineEdit("100")
+        calc_layout.addRow("Grid Spacing (meters):", self.grid_spacing_input)
         
-        self.calc_distance_input = QLineEdit("3")
-        calc_layout.addRow("Calc Distance (miles):", self.calc_distance_input)
+        self.grid_height_input = QLineEdit("1.4")
+        calc_layout.addRow("Grid Height (meters):", self.grid_height_input)
+
+        self.calc_distance_input = QLineEdit("5000")
+        calc_layout.addRow("Calc Distance (meters):", self.calc_distance_input)
         
         self.feature_size_input = QLineEdit("7")
         calc_layout.addRow("Smallest Feature (acres):", self.feature_size_input)
         
+        # Add a separator line between grid and atmospheric parameters
+        from PyQt6.QtWidgets import QFrame # Import QFrame locally if not in top imports
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        calc_layout.addRow(separator)
+        # --------------------------
+
         # NEW: Atmospheric parameters
         self.temperature_input = QLineEdit("20")
         calc_layout.addRow("Temperature (°C):", self.temperature_input)
@@ -362,15 +372,33 @@ class SirenAnalysisApp(QMainWindow):
         self.C0_input = QLineEdit("3")
         calc_layout.addRow("C0 (parameter for Cmet):", self.C0_input)
 
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        calc_layout.addRow(separator)
+        # --------------------------
 
+        # Add the calulation button, and center it in the dialog pane.
         calc_button = QPushButton("Run Calculation")
         calc_button.clicked.connect(self._launch_calculation)
-        calc_layout.addWidget(calc_button)
-
-        clear_contours_btn = QPushButton("Clear Contours")
-        clear_contours_btn.clicked.connect(self._clear_contours)
-        calc_layout.addWidget(clear_contours_btn)
+# --- 2. Create centering layout (QHBoxLayout) ---
+        button_container_layout = QHBoxLayout()
         
+        # Add stretch on the left to push the button right
+        button_container_layout.addStretch() 
+        
+        # Add the button itself
+        button_container_layout.addWidget(calc_button)
+        
+        # Add stretch on the right to push the button left (forcing center alignment)
+        button_container_layout.addStretch() 
+        
+        # --- 3. Add the centering layout to the main QFormLayout ---
+        # The QFormLayout can accept other layouts using the 'addRow' method, 
+        # but for a single widget like this, it's safer to use the layout itself.
+        calc_layout.addRow(button_container_layout)
+
+        # Launch the tab
         tab_widget.addTab(calc_tab, "Calculation")
         
         # --- Import/Export Tab (Remains the same) ---
@@ -426,7 +454,7 @@ class SirenAnalysisApp(QMainWindow):
         """Clears all contour layers from the map."""
         self._call_js_method('clearContours')
         self.update_status("Contours cleared from map")
-
+    
     # --- Data Flow Handlers ---
     @pyqtSlot(str)
     def _save_properties_to_js(self, json_updated_data):
@@ -642,8 +670,9 @@ class SirenAnalysisApp(QMainWindow):
 
         # Use the Siren objects for calculation
         parameters = {
-                "grid_spacing_ft": float(self.grid_spacing_input.text()),
-                "calc_distance_mi": float(self.calc_distance_input.text()),
+                "grid_spacing_m": float(self.grid_spacing_input.text()),
+                "calc_distance_m": float(self.calc_distance_input.text()),
+                "grid_height_m": float(self.grid_height_input.text()),
                 "smallest_feature_ac": float(self.feature_size_input.text()),
                 "temperature_c": float(self.temperature_input.text()),
                 "relative_humidity_pct": float(self.humidity_input.text()),
@@ -667,17 +696,20 @@ class SirenAnalysisApp(QMainWindow):
         for siren in self.siren_objects:
             # Generate the expected filename
             base_filename = siren.generate_unique_filename()
-            geojson_path = f"{base_filename}_dba.geojson"
+            geojson_path = f"{base_filename}_dbc.geojson"
             
             print(f"Looking for contour file: {geojson_path}")
             
             if os.path.exists(geojson_path):
                 print(f"✅ Found contour file, loading...")
-                self._load_and_send_contours_to_map(geojson_path, siren)
+                siren.contour_file_path=geojson_path  # Store it
+                self._load_and_send_contours_to_map(geojson_path, siren)                
             else:
                 print(f"❌ Contour file not found: {geojson_path}")
         
         print(f"=========================\n")
+
+        self.update_status("Calculation and visualization complete!")
 
     def _export_csv_dialog(self):
         """Opens dialog to save siren data as CSV."""
@@ -743,6 +775,9 @@ class SirenAnalysisApp(QMainWindow):
                     'Siren Height': 'height'
                 })
                 
+                
+                # Convert name column to string to handle numeric siren names
+                df['name'] = df['name'].astype(str)
                 import_data = df.to_dict('records')
 
                 if ret == QMessageBox.StandardButton.Yes: 
@@ -751,9 +786,83 @@ class SirenAnalysisApp(QMainWindow):
                 json_data = json.dumps(import_data)
                 self._call_js_method("importSirensFromCSV", json_data)
                 
+                #Shift control to the calculation tab.
                 tab_widget = self.control_widget.findChild(QTabWidget)
                 if tab_widget:
                     tab_widget.setCurrentIndex(1) # Index 1 is the Calculation tab
 
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Failed to import CSV: {e}")
+
+    def _export_contours_dialog(self):
+        """Opens a save dialog to export all contour GeoJSON files."""
+        if not self.siren_objects:
+            QMessageBox.warning(self, "No Contours", "No contours available to export.")
+            return
+
+        # Ask user to choose a directory
+        file_path = QFileDialog.getExistingDirectory(
+            self,
+            "Select Folder to Store Contours",
+            ""
+        )
+        
+        if not file_path:
+            return  # User cancelled
+        
+        # --- Integration Point ---
+        # Now you can use 'file_path' and 'selected_filter' in your export logic.
+        print(f"User selected path: {file_path}")
+        saved_files = self._export_contours(file_path)
+
+    def _export_contours(self, file_path):
+        """
+        Reads a list of GeoJSON contour files, concatenates them into a single 
+        GeoDataFrame, and saves the result as a multi-element ESRI Shapefile.
+
+        Args:
+            file_path (str): The full path and filename chosen by the user (e.g., 'C:/export/contours.shp').
+            siren_files (list): A list of local paths to the GeoJSON contour files.
+            selected_filter (str): The selected file extension
+        """
+        
+        if not self.siren_objects[0].contour_file_path:
+            QMessageBox.warning(self, "Export Error", "File list is empty. No GeoJSON files provided for export.")
+            return False
+        
+        print("--- Starting Contour Consolidation ---")
+        
+        extension = 'ESRI Shapefile'
+
+        try:
+            exported_count = 0
+            
+            # Copy all contour files to the selected directory
+            for siren in self.siren_objects:
+                geojson_path = siren.contour_file_path
+                
+                if os.path.exists(geojson_path):
+                    # Create the shapefile from the geojson
+                    export_filename = str(siren.name)+".shp"
+                    export_path = os.path.join(file_path, export_filename)
+                    gdf = gpd.read_file(siren.contour_file_path)
+                    gdf.to_file(export_path)
+                    exported_count += 1
+
+            if exported_count > 0:
+                self.update_status(f"Exported {exported_count} contour files to {file_path}")
+                QMessageBox.information(
+                    self, 
+                    "Export Successful", 
+                    f"Successfully exported {exported_count} contour file(s) to:\n{file_path}"
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    "No Files Found",
+                    "No contour files were found to export. Run a calculation first."
+                )
+                
+        except Exception as e:
+            QMessageBox.critical(self, "Export Error", f"Failed to export contours: {e}")
+            print(f"❌ Export error: {e}")

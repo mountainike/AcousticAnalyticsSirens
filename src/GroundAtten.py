@@ -25,7 +25,10 @@ def calcGndAtten(src, rec, study_area):
     else:
         dp = geodesic(src[:2],rec[:2]).meters #The total path distance along the ground
 
-    num_samples = max(2,math.trunc((dp/study_area.IMP.resolution)*2))  #We will take one sample per meter of path length
+    # When computing the number of samples, we want to make sure that there are roughtly at least
+    # two samples on both the source and the receiver side. Since the receiver side (hr) will be set at
+    # 1.4 m for this analysis, 30*1.4 = 42 m. We will set the sample resolition to be no less than 20 m.
+    num_samples = max(2,math.trunc((dp/20)*2))  #We will samples along the path length, no more than 100
 
     dist = np.linspace(0, dp, num_samples)  #An array of distances along the path
     flow = study_area.lineSamples(src[0:2], rec[0:2], study_area.IMP, num_samples=num_samples)  #An array of acoustic impedance values along the path
@@ -46,10 +49,14 @@ def calcGndAtten(src, rec, study_area):
             
         else:  #We are on the receiver side of the path
             Gr_list.append(flow[i])
-    
-    Gs = np.mean(Gs_list)
-    Gr = np.mean(Gr_list)
-    Gm = np.mean(Gm_list)
+
+    #Proof against failing the np.mean calculation
+    if Gs_list:   
+        Gs = np.mean(Gs_list)
+    if Gr_list:   
+        Gr = np.mean(Gr_list)
+    if Gm_list:   
+        Gm = np.mean(Gm_list)
 
 #Calculate the middle factor q
     q=0.0   #q is a factor for the middle of the path, default to 0
