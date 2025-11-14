@@ -1,6 +1,6 @@
 import numpy as np
 from scipy.interpolate import griddata
-import matplotlib.pyplot as plt
+from skimage import measure
 from shapely.geometry import mapping, LineString, Polygon
 from shapely.ops import transform
 import geopandas as gpd
@@ -215,48 +215,84 @@ def output_contours_to_gis_v3_10(
     min_area_sq_meters: float = 0.0
 ) -> List[Dict[str, Any]]:
     
-    features = []
-    
-    # Create transformer from UTM to WGS84
+    from skimage import measure
     from pyproj import Transformer
     from shapely.ops import unary_union
+    from shapely.geometry import Polygon, MultiPolygon
+    
+    features = []
     transformer = Transformer.from_crs(input_crs, "EPSG:4326", always_xy=True)
-
-    # 1. Generate Contours
-    fig, ax = plt.subplots()
-    CS = ax.contourf(grid_x, grid_y, grid_z, levels=levels, cmap='viridis')
-    plt.close(fig)
-
-    # 2. Collect all polygons by level (including higher levels)
+    
+    # Get grid resolution for coordinate conversion
+    dx = grid_x[0, 1] - grid_x[0, 0]
+    dy = grid_y[1, 0] - grid_y[0, 0]
+    origin_x = grid_x[0, 0]
+    origin_y = grid_y[0, 0]
+    
+    # 1. Generate polygons for each level
     polygons_by_level = {}  # {level: [list of shapely polygons in UTM]}
-
-    # First pass: extract all polygons
-    if not hasattr(CS, '_paths'):
-        print("ERROR: CS object lacks the '_paths' attribute.")
-        return features
-
-    for i, collection in enumerate(CS._paths):
-        z_value = CS.levels[i]
+    
+    for level in sorted(levels):
+        # Create binary mask for this level
+        mask = grid_z >= level
         
-        try:
-            paths = collection.get_paths()
-        except AttributeError:
-            paths = [collection]
+        # Find contours at this level
+        contours = measure.find_contours(mask, 0.5)
         
-        for path in paths:
-            list_of_ring_vertices = path.to_polygons()
+        # Convert contours to UTM coordinates and separate exteriors from holes
+        utm_polygons = []
+        for contour in contours:
+            # Convert from array indices to UTM coordinates
+            utm_coords = []
+            for row, col in contour:
+                x = origin_x + col * dx
+                y = origin_y + row * dy
+                utm_coords.append((x, y))
             
-            for ring_vertices in list_of_ring_vertices:
-                coords = [tuple(v) for v in ring_vertices]
-                if len(coords) >= 3:  # Valid polygon needs at least 3 points
-                    poly = Polygon(coords)
-                    if z_value not in polygons_by_level:
-                        polygons_by_level[z_value] = []
-                    polygons_by_level[z_value].append(poly)
-
-    # Second pass: merge each level with all higher levels
+            if len(utm_coords) >= 3:
+                try:
+                    poly = Polygon(utm_coords).buffer(0)  # buffer(0) auto-repairs topology issues
+                    if poly.is_valid and not poly.is_empty:
+                        utm_polygons.append(poly)
+                except Exception:
+                    continue
+        
+        # Now determine which polygons are holes based on containment
+        # Exteriors are polygons not contained by any other polygon at this level
+        # Holes are polygons contained by exactly one other polygon
+        exteriors_with_holes = []
+        used_indices = set()
+        
+        for i, poly_i in enumerate(utm_polygons):
+            if i in used_indices:
+                continue
+                
+            # Check if this polygon contains any others (making it an exterior)
+            holes = []
+            for j, poly_j in enumerate(utm_polygons):
+                if i != j and j not in used_indices:
+                    # If poly_i contains poly_j, then poly_j is a hole
+                    if poly_i.contains(poly_j):
+                        holes.append(poly_j.exterior.coords[:-1])  # Remove duplicate last point
+                        used_indices.add(j)
+            
+            # Create polygon with holes if any were found
+            if holes:
+                poly_with_holes = Polygon(poly_i.exterior.coords, holes=holes).buffer(0)
+            else:
+                poly_with_holes = poly_i
+            
+            # Validate the final polygon
+            if poly_with_holes.is_valid and not poly_with_holes.is_empty:
+                exteriors_with_holes.append(poly_with_holes)
+            used_indices.add(i)
+        
+        if exteriors_with_holes:
+            polygons_by_level[level] = exteriors_with_holes
+    
+    # 2. Create filled contours by merging each level with all higher levels
     sorted_levels = sorted(polygons_by_level.keys())
-
+    
     for level in sorted_levels:
         # Collect this level and all higher levels
         polys_to_merge = []
@@ -264,14 +300,14 @@ def output_contours_to_gis_v3_10(
             if higher_level >= level:
                 polys_to_merge.extend(polygons_by_level[higher_level])
         
-        # Merge into single geometry (handles overlaps)
         if polys_to_merge:
+            # Merge all polygons (this naturally preserves holes)
             merged_utm = unary_union(polys_to_merge)
             
-            from shapely.geometry import MultiPolygon
+            # Ensure it's a MultiPolygon for consistent handling
             if merged_utm.geom_type == 'Polygon':
                 merged_utm = MultiPolygon([merged_utm])
-
+            
             # Convert to WGS84
             polygon_wgs84 = transform(transformer.transform, merged_utm)
             
@@ -289,20 +325,18 @@ def output_contours_to_gis_v3_10(
                         'AREA_M2': round(area_m2, 2)
                     }
                 })
-
-    # 4. Define Schema and CRS for File Output
+    
+    # 3. Write to GeoJSON
     schema = {
         'geometry': 'MultiPolygon',
         'properties': {'Z_LEVEL': 'float', 'AREA_M2': 'float'}
     }
     
-    # 5. Write to GeoJSON (Using input_crs)
     geojson_filename = f"{output_base_name}.geojson"
     with fiona.open(
         geojson_filename, 'w', driver='GeoJSON', crs="EPSG:4326", schema=schema
     ) as c:
         for feat in features:
-            # Need to convert shapely geometry to fiona-compatible mapping
             c.write({'geometry': mapping(feat['geometry']), 'properties': feat['properties']})
     print(f"✅ Wrote {len(features)} features to {geojson_filename}")
 

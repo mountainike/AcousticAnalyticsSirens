@@ -47,7 +47,7 @@ def humid(relhum,p,t):
 # The concentration
     return h
 
-def Calc_Aatm(pa,tc,relhum):
+def Calc_Aatm(pa, tc, relhum, src_freqs):
 
 ############################################################################
 #                                                                          #
@@ -75,9 +75,14 @@ def Calc_Aatm(pa,tc,relhum):
 #                                                                          #
 ############################################################################
     
-    alpha=[]                # Initialize the output
+    alpha=[] # Initialize the output
 
-    freq_atm = [63.1,125.9,251.2,501.2,1000,1995.3,3981.1,7943.3]  # For these calculations we are supposed to use the exact centerband frequencies
+  # For these calculations we are supposed to use the exact centerband frequencies
+    real_freq = {63:63.1,80:79.4,100:100,125:125.9,160:158.5,200:199.5,
+                 250:251.2,315:316.2,400:398.1,500:501.2,630:631,800:794.3,
+                 1000:1000,1250:1258.9,1600:1584.9,2000:1995.3,2500:2511.9,
+                 3150:3162.3,4000:3981.1,5000:5011.9,6300:6309.6,8000:7943.3}
+
 
     pr=101.325              # Reference pressure
     t0=293.15               # This is the reference pressure for the calculations, NOT 0 C in kelvin
@@ -88,7 +93,8 @@ def Calc_Aatm(pa,tc,relhum):
 
     frn = (pa/pr)*((t/t0)**-0.5)*(9 + 280. * h *math.exp(-4.170*(((t/t0)**(-1/3)) - 1.)))
 
-    for f in freq_atm:
+    for freq in src_freqs:
+        f = real_freq[int(freq)]
 
         ff=f*f
 

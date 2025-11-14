@@ -27,7 +27,7 @@ class WebChannelBridge(QObject):
     def mapReady(self):
         """Called by JavaScript when the map and bridge are fully loaded."""
         self.main_window.update_status("Map initialized. Right-click to add a siren.")
-        self.main_window.clear_btn.setEnabled(True)
+       # self.main_window.clear_btn.setEnabled(True)
 
     @pyqtSlot(str, float, float, str, float, float)
     def showContextMenu(self, json_menu_items, lat, lng, marker_id, screen_x, screen_y):

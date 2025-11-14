@@ -7,7 +7,7 @@ from scipy.spatial import ConvexHull
 from scipy.spatial.distance import euclidean
 import matplotlib.pyplot as plt
 
-def calcScreen(src, rec, study_area, plot_barrier=False):
+def calcScreen(src, rec, study_area, freq, plot_barrier=False):
 
 ##############################################################################################################
 #
@@ -17,16 +17,15 @@ def calcScreen(src, rec, study_area, plot_barrier=False):
 #   Input
 #   src is the position of the source in [x, y, z]
 #   rec is the position of the reciever in [x, y, z]
-
 #   study_area is a rasterio object with the terrain raster
+#   freq is a list with the source frequencies.    
+#
 #   src has the coordinates of the source in WGS84
 #   rec has the coordinates of the receiver in WGS84
 #
 #   Output
 #   An array with the attenuation in octave bands from 63 hs to 8,000 hz
 
-    #freq = [63.096,125.892,251.189,501.187,1000,1995.262,3981.072,7943.282]  # More precise center frequencies
-    freq = [63,125,250,500,1000,2000,4000,8000]
     lambda_vals = [340/f for f in freq]  # Wavelengths in meters (speed of sound ~343 m/s)
 
     if study_area.IMP.crs.linear_units =='metre':

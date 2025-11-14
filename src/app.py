@@ -6,6 +6,8 @@ import json
 import pandas as pd
 import geopandas as gpd
 import re
+from csv_importer import SmartCSVImporter
+
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QDockWidget, QWidget, QVBoxLayout, 
     QPushButton, QLabel, QLineEdit, QComboBox, QMessageBox, QFileDialog, 
@@ -14,11 +16,13 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtCore import QUrl, QObject, pyqtSlot, QThread, pyqtSignal, Qt, QPoint, QTimer
+from PyQt6.QtGui import QAction
 from PyQt6.QtWebChannel import QWebChannel
 from bridge import WebChannelBridge # Import the communication bridge
 from SirenClass import Siren # Import the Siren class
 from CalcSirenContours import CalcSirens
 from siren_type_loader import load_siren_types_from_folder
+from SirenProgressDialog import run_siren_calculation_with_progress
 
 import warnings
 warnings.filterwarnings('error') 
@@ -162,25 +166,23 @@ class SirenAnalysisApp(QMainWindow):
         self.setGeometry(100, 100, 1200, 800)
         
         self.siren_objects = [] # Stores Siren class in a list
-
         self.siren_data = {} # Stores dictionary representations for JS sync
 
         # Load the available sirens from the appropriate folder
         self.SIREN_TYPES, self.SIREN_TYPE_FILES = load_siren_types_from_folder()
-        
-        # 1. Load HTML and inject JS (The security fix)
-        self.combined_html = self._load_html_content_from_file_system()
 
-        # 2. Setup central map
+        # Initialize the smart CSV importer
+        self.csv_importer = SmartCSVImporter(self)
+
+        # Load HTML and inject JS (The security fix)
+        self.combined_html = self._load_html_content_from_file_system()
         self._setup_web_view()
 
-        # 3. Setup GUI elements FIRST (Creates self.details_editor)
+        # Setup GUI elements 
         self._setup_dockable_panels() 
-        
-        # 4. Setup channel (Connects signals to the now-existing self.details_editor)
-        self._setup_channel() 
-        
         self._setup_status_bar()
+        self._setup_menu_bar()
+        self._setup_channel()       
         
     def _load_html_content_from_file_system(self):
         """
@@ -261,6 +263,9 @@ class SirenAnalysisApp(QMainWindow):
         
         # Set the web view as the central widget of the main window
         self.setCentralWidget(self.web_view)
+
+        # Send the loaded siren types to JavaScript after page loads
+        self.web_view.loadFinished.connect(self._send_siren_types_to_js)        
     
     def _handle_js_console_message(self, level, message, line_number, source_id):
         """Captures JavaScript console messages and prints them to Python console."""
@@ -306,13 +311,6 @@ class SirenAnalysisApp(QMainWindow):
         # NEW: Persistent Details Editor at the TOP
         self.details_editor = SirenDetailsEditor(siren_types=self.SIREN_TYPES)
         siren_layout.addWidget(self.details_editor)
-        
-        # Clear All Sirens button
-        clear_btn = QPushButton("Clear All Sirens")
-        clear_btn.clicked.connect(self._clear_all_sirens)
-        clear_btn.setEnabled(False)  # Disabled until mapReady signal is received
-        self.clear_btn = clear_btn  # Store reference for enabling later
-        siren_layout.addWidget(clear_btn)
         
         # Siren count label
         self.siren_list_label = QLabel("Active Sirens (0)")
@@ -400,21 +398,7 @@ class SirenAnalysisApp(QMainWindow):
 
         # Launch the tab
         tab_widget.addTab(calc_tab, "Calculation")
-        
-        # --- Import/Export Tab (Remains the same) ---
-        io_tab = QWidget()
-        io_layout = QVBoxLayout(io_tab)
-
-        import_btn = QPushButton("Import Sirens (CSV)")
-        import_btn.clicked.connect(self._import_csv_dialog)
-        io_layout.addWidget(import_btn)
-
-        export_btn = QPushButton("Export Sirens (CSV)")
-        export_btn.clicked.connect(self._export_csv_dialog)
-        io_layout.addWidget(export_btn)
-        
-        tab_widget.addTab(io_tab, "Data I/O")
-        
+        # Add the tab widget to the main layout
         layout.addWidget(tab_widget)
 
     def _setup_status_bar(self):
@@ -659,7 +643,7 @@ class SirenAnalysisApp(QMainWindow):
             
     # --- Calculation and I/O Logic ---
     def _launch_calculation(self):
-        """Gathers data and launches the background calculation process."""
+        """Gathers data and launches the background calculation process with progress dialog."""
         if not self.siren_objects:
             QMessageBox.warning(self, "Warning", "Please add at least one siren before calculating.")
             return
@@ -668,31 +652,44 @@ class SirenAnalysisApp(QMainWindow):
         self._call_js_method('clearContours')
         self.update_status("Clearing old contours...")
 
-        # Use the Siren objects for calculation
+        # Gather parameters from GUI inputs
         parameters = {
-                "grid_spacing_m": float(self.grid_spacing_input.text()),
-                "calc_distance_m": float(self.calc_distance_input.text()),
-                "grid_height_m": float(self.grid_height_input.text()),
-                "smallest_feature_ac": float(self.feature_size_input.text()),
-                "temperature_c": float(self.temperature_input.text()),
-                "relative_humidity_pct": float(self.humidity_input.text()),
-                "atm_pressure_kpa": float(self.pressure_input.text()),
-                "meteorlogical_factor": float(self.C0_input.text())
-            }        
+            "grid_spacing_m": float(self.grid_spacing_input.text()),
+            "calc_distance_m": float(self.calc_distance_input.text()),
+            "grid_height_m": float(self.grid_height_input.text()),
+            "smallest_feature_ac": float(self.feature_size_input.text()),
+            "temperature_c": float(self.temperature_input.text()),
+            "relative_humidity_pct": float(self.humidity_input.text()),
+            "atm_pressure_kpa": float(self.pressure_input.text()),
+            "meteorlogical_factor": float(self.C0_input.text())
+        }        
         
-        self.update_status(f"Data prepared for {len(self.siren_objects)} sirens. Launching calculation thread...")
+        self.update_status(f"Starting calculation for {len(self.siren_objects)} sirens...")
         
-        results =  CalcSirens(self.siren_objects,parameters)
-
+        # Run calculation with progress dialog (BLOCKS until complete or cancelled)
+        success = run_siren_calculation_with_progress(
+            siren_list=self.siren_objects,
+            parameters=parameters,
+            parent_widget=self
+        )
+        
+        # Check if calculation was successful
+        if not success:
+            # User cancelled or error occurred
+            self.update_status("Calculation cancelled or failed")
+            # Clear any partial contours
+            self._call_js_method('clearContours')
+            return
+        
         # Print Siren objects for verification
-        print(f"\n=== Calculation Data ===")
+        print(f"\n=== Calculation Complete ===")
         for siren in self.siren_objects:
             print(f"  {siren}")
-
-        print(f"========================\n")
+        print(f"============================\n")
         
-            # Load and display the generated contours
+        # Load and display the generated contours
         print(f"\n=== Loading Contours ===")
+        contours_loaded = 0
         for siren in self.siren_objects:
             # Generate the expected filename
             base_filename = siren.generate_unique_filename()
@@ -702,15 +699,16 @@ class SirenAnalysisApp(QMainWindow):
             
             if os.path.exists(geojson_path):
                 print(f"✅ Found contour file, loading...")
-                siren.contour_file_path=geojson_path  # Store it
-                self._load_and_send_contours_to_map(geojson_path, siren)                
+                siren.contour_file_path = geojson_path  # Store it
+                self._load_and_send_contours_to_map(geojson_path, siren)
+                contours_loaded += 1
             else:
                 print(f"❌ Contour file not found: {geojson_path}")
         
         print(f"=========================\n")
 
-        self.update_status("Calculation and visualization complete!")
-
+        self.update_status(f"Calculation complete! Loaded {contours_loaded} contour(s).")
+        
     def _export_csv_dialog(self):
         """Opens dialog to save siren data as CSV."""
         if not self.siren_data:
@@ -739,60 +737,76 @@ class SirenAnalysisApp(QMainWindow):
                 QMessageBox.critical(self, "Error", f"Failed to export CSV: {e}")
 
     def _import_csv_dialog(self):
-        """Opens dialog to import siren data from CSV."""
-        file_path, _ = QFileDialog.getOpenFileName(self, "Import Sirens from CSV", "", "CSV Files (*.csv)")
-        
-        if file_path:
-            msg = QMessageBox()
-            msg.setWindowTitle("Import Options")
-            msg.setText("How should existing sirens be handled?")
-            msg.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel)
+            """Opens dialog to import siren data from CSV with smart column mapping."""
+            file_path, _ = QFileDialog.getOpenFileName(
+                self, 
+                "Import Sirens from CSV", 
+                "", 
+                "CSV Files (*.csv)"
+            )
             
-            btn_yes = msg.button(QMessageBox.StandardButton.Yes)
-            btn_yes.setText("Start Over")
+            if not file_path:
+                return  # User cancelled
             
-            btn_no = msg.button(QMessageBox.StandardButton.No)
-            btn_no.setText("Add to Existing")
+            # Ask about existing sirens
+            if self.siren_data:
+                msg = QMessageBox()
+                msg.setWindowTitle("Import Options")
+                msg.setText("How should existing sirens be handled?")
+                msg.setStandardButtons(
+                    QMessageBox.StandardButton.Yes | 
+                    QMessageBox.StandardButton.No | 
+                    QMessageBox.StandardButton.Cancel
+                )
+                
+                btn_yes = msg.button(QMessageBox.StandardButton.Yes)
+                btn_yes.setText("Start Over")
+                
+                btn_no = msg.button(QMessageBox.StandardButton.No)
+                btn_no.setText("Add to Existing")
 
-            ret = msg.exec()
-            
-            if ret == QMessageBox.StandardButton.Cancel:
-                return
-
-            try:
-                df = pd.read_csv(file_path)
+                ret = msg.exec()
                 
-                required_cols = ['Siren Name', 'Lat', 'Long', 'Siren Type', 'Siren Height']
-                if not all(col in df.columns for col in required_cols):
-                    raise ValueError("CSV is missing required headers: Siren Name, Lat, Long, Siren Type, Siren Height.")
+                if ret == QMessageBox.StandardButton.Cancel:
+                    return
                 
-                df = df[['Siren Name', 'Lat', 'Long', 'Siren Type', 'Siren Height']]
-                df = df.rename(columns={
-                    'Siren Name': 'name',
-                    'Lat': 'lat',
-                    'Long': 'lng',
-                    'Siren Type': 'sirenType',
-                    'Siren Height': 'height'
-                })
-                
-                
-                # Convert name column to string to handle numeric siren names
-                df['name'] = df['name'].astype(str)
-                import_data = df.to_dict('records')
-
-                if ret == QMessageBox.StandardButton.Yes: 
+                if ret == QMessageBox.StandardButton.Yes:
+                    # Clear existing sirens
                     self._call_js_method("clearAllMarkers")
-                
+            
+            # Use the smart importer
+            import_data = self.csv_importer.import_csv_with_mapping(file_path)
+            
+            if import_data is None:
+                # User cancelled or error occurred
+                return
+            
+            if not import_data:
+                QMessageBox.warning(
+                    self,
+                    "No Data",
+                    "No valid siren data found in the file."
+                )
+                return
+            
+            # Import the sirens
+            try:
                 json_data = json.dumps(import_data)
                 self._call_js_method("importSirensFromCSV", json_data)
                 
-                #Shift control to the calculation tab.
+                # Switch to the calculation tab
                 tab_widget = self.control_widget.findChild(QTabWidget)
                 if tab_widget:
-                    tab_widget.setCurrentIndex(1) # Index 1 is the Calculation tab
-
+                    tab_widget.setCurrentIndex(0)  # Index 1 is the Calculation tab
+                
+                self.update_status(f"Imported {len(import_data)} sirens from CSV")
+                
             except Exception as e:
-                QMessageBox.critical(self, "Error", f"Failed to import CSV: {e}")
+                QMessageBox.critical(
+                    self, 
+                    "Error", 
+                    f"Failed to import sirens:\n{str(e)}"
+                )
 
     def _export_contours_dialog(self):
         """Opens a save dialog to export all contour GeoJSON files."""
@@ -866,3 +880,240 @@ class SirenAnalysisApp(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Export Error", f"Failed to export contours: {e}")
             print(f"❌ Export error: {e}")
+    # ===== MENU BAR AND CASE MANAGEMENT METHODS =====
+    
+    def _setup_menu_bar(self):
+        """Creates the menu bar with File menu for Save/Open cases."""
+        menubar = self.menuBar()
+        
+        # File Menu
+        file_menu = menubar.addMenu("&File")
+        
+        # New Case Action
+        new_action = QAction("&New Case", self)
+        new_action.setShortcut("Ctrl+N")
+        new_action.setStatusTip("Start a new case (clears all sirens)")
+        new_action.triggered.connect(self._new_case)
+        file_menu.addAction(new_action)
+        
+        file_menu.addSeparator()
+        
+        # Open Case Action
+        open_action = QAction("&Open Case...", self)
+        open_action.setShortcut("Ctrl+O")
+        open_action.setStatusTip("Open a saved case file")
+        open_action.triggered.connect(self._open_case_dialog)
+        file_menu.addAction(open_action)
+        
+        # Save Case Action
+        save_action = QAction("&Save Case...", self)
+        save_action.setShortcut("Ctrl+S")
+        save_action.setStatusTip("Save current case to file")
+        save_action.triggered.connect(self._save_case_dialog)
+        file_menu.addAction(save_action)
+        
+        file_menu.addSeparator()
+        
+        # Import Sirens Action
+        import_action = QAction("&Import Sirens (CSV)...", self)
+        import_action.setShortcut("Ctrl+I")
+        import_action.setStatusTip("Import sirens from CSV file")
+        import_action.triggered.connect(self._import_csv_dialog)
+        file_menu.addAction(import_action)
+        
+        # Export Sirens Action
+        export_action = QAction("&Export Sirens (CSV)...", self)
+        export_action.setShortcut("Ctrl+E")
+        export_action.setStatusTip("Export sirens to CSV file")
+        export_action.triggered.connect(self._export_csv_dialog)
+        file_menu.addAction(export_action)
+        
+        file_menu.addSeparator()
+
+        # Exit Action
+        exit_action = QAction("E&xit", self)
+        exit_action.setShortcut("Ctrl+Q")
+        exit_action.setStatusTip("Exit application")
+        exit_action.triggered.connect(self.close)
+        file_menu.addAction(exit_action)
+
+    def _new_case(self):
+        """Prompts user to start a new case, clearing all sirens."""
+        if not self.siren_data:
+            # No sirens to clear
+            self.update_status("Started new case")
+            return
+            
+        reply = QMessageBox.question(
+            self,
+            "New Case",
+            "Starting a new case will clear all sirens and contours. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        
+        if reply == QMessageBox.StandardButton.Yes:
+            # Clear sirens
+            self._clear_all_sirens()
+            # Clear contours
+            self._clear_contours()
+            # Reset parameters to defaults
+            self._reset_parameters_to_defaults()
+            self.update_status("New case started")
+
+    def _save_case_dialog(self):
+        """Opens dialog to save the current case to a JSON file."""
+        if not self.siren_data:
+            QMessageBox.warning(self, "Warning", "No sirens to save.")
+            return
+        
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Case",
+            "siren_case.json",
+            "Case Files (*.json);;All Files (*)"
+        )
+        
+        if file_path:
+            try:
+                self._save_case(file_path)
+                QMessageBox.information(
+                    self,
+                    "Success",
+                    f"Case saved successfully to:\n{file_path}"
+                )
+                self.update_status(f"Case saved: {os.path.basename(file_path)}")
+            except Exception as e:
+                QMessageBox.critical(
+                    self,
+                    "Error",
+                    f"Failed to save case:\n{str(e)}"
+                )
+
+    def _save_case(self, file_path):
+        """Saves the current case data to a JSON file."""
+        # Gather all siren data
+        sirens_list = []
+        for siren in self.siren_objects:
+            siren_dict = {
+                "id": siren.id,
+                "name": siren.name,
+                "lat": siren.lat,
+                "lng": siren.lng,
+                "height": siren.height_ft,
+                "sirenType": siren.siren_type,
+                "contour_file_path": siren.contour_file_path if hasattr(siren, 'contour_file_path') else None
+            }
+            sirens_list.append(siren_dict)
+        
+        # Gather modeling parameters
+        parameters = {
+            "grid_spacing_m": float(self.grid_spacing_input.text()),
+            "grid_height_m": float(self.grid_height_input.text()),
+            "calc_distance_m": float(self.calc_distance_input.text()),
+            "smallest_feature_acres": float(self.feature_size_input.text()),
+            "temperature_c": float(self.temperature_input.text()),
+            "relative_humidity_pct": float(self.humidity_input.text()),
+            "atm_pressure_kpa": float(self.pressure_input.text()),
+            "meteorological_factor": float(self.C0_input.text())
+        }
+        
+        # Create the case data structure
+        case_data = {
+            "version": "1.0",
+            "case_name": os.path.splitext(os.path.basename(file_path))[0],
+            "sirens": sirens_list,
+            "parameters": parameters
+        }
+        
+        # Write to file with pretty formatting
+        with open(file_path, 'w') as f:
+            json.dump(case_data, f, indent=2)
+
+    def _open_case_dialog(self):
+        """Opens dialog to load a case from a JSON file."""
+        if self.siren_data:
+            reply = QMessageBox.warning(
+                self,
+                "Warning",
+                "Opening a case will clear all existing sirens and contours. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+            
+            if reply == QMessageBox.StandardButton.No:
+                return
+        
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Case",
+            "",
+            "Case Files (*.json);;All Files (*)"
+        )
+        
+        if file_path:
+            try:
+                self._open_case(file_path)
+                QMessageBox.information(
+                    self,
+                    "Success",
+                    f"Case loaded successfully from:\n{file_path}"
+                )
+                self.update_status(f"Case opened: {os.path.basename(file_path)}")
+            except Exception as e:
+                QMessageBox.critical(
+                    self,
+                    "Error",
+                    f"Failed to open case:\n{str(e)}"
+                )
+
+    def _open_case(self, file_path):
+        """Loads case data from a JSON file and populates the application."""
+        # Read the case file
+        with open(file_path, 'r') as f:
+            case_data = json.load(f)
+        
+        # Validate version (for future compatibility)
+        if case_data.get("version") != "1.0":
+            raise ValueError(f"Unsupported case file version: {case_data.get('version')}")
+        
+        # Clear existing data
+        self._clear_all_sirens()
+        self._clear_contours()
+        
+        # Load parameters into GUI
+        parameters = case_data.get("parameters", {})
+        self.grid_spacing_input.setText(str(parameters.get("grid_spacing_m", "100")))
+        self.grid_height_input.setText(str(parameters.get("grid_height_m", "1.4")))
+        self.calc_distance_input.setText(str(parameters.get("calc_distance_m", "5000")))
+        self.feature_size_input.setText(str(parameters.get("smallest_feature_acres", "7")))
+        self.temperature_input.setText(str(parameters.get("temperature_c", "20")))
+        self.humidity_input.setText(str(parameters.get("relative_humidity_pct", "50")))
+        self.pressure_input.setText(str(parameters.get("atm_pressure_kpa", "101.325")))
+        self.C0_input.setText(str(parameters.get("meteorological_factor", "3")))
+        
+        # Load sirens
+        sirens_list = case_data.get("sirens", [])
+        if sirens_list:
+            # Convert to the format expected by importSirensFromCSV
+            json_data = json.dumps(sirens_list)
+            self._call_js_method("importSirensFromCSV", json_data)
+
+    def _reset_parameters_to_defaults(self):
+
+        """Resets all modeling parameters to their default values."""
+        self.grid_spacing_input.setText("100")
+        self.grid_height_input.setText("1.4")
+        self.calc_distance_input.setText("5000")
+        self.feature_size_input.setText("7")
+        self.temperature_input.setText("20")
+        self.humidity_input.setText("50")
+        self.pressure_input.setText("101.325")
+        self.C0_input.setText("3")
+
+    def _send_siren_types_to_js(self, ok):
+    #Sends the loaded siren types to JavaScript after the page loads.
+        if ok and self.SIREN_TYPES:
+            # Convert the list to JSON and send to JavaScript
+            siren_types_json = json.dumps(self.SIREN_TYPES)
+            self._call_js_method('setSirenTypes', siren_types_json)    

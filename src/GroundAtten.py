@@ -7,14 +7,30 @@ from scipy.spatial.distance import euclidean
 
 #These functions computed the ground attenuation based on ISO 9612 Part 2 (2024)
 
-def calcGndAtten(src, rec, study_area):
+def calcGndAtten(src, rec, study_area, src_freq):
 #   src is the position of the source in [x, y, z]
 #   rec is the position of the reciever in [x, y, z]
 #   imp_raster is a rasterio object of the acoustic impedance factor (0.0 to 1.0) where 0.0 is soft ground and 1.0 is hard ground
 #   imp_raster is a rasterio object of the acoustic impedance factor (0.0 to 1.0) where 0.0 is soft ground and 1.0 is hard ground
 #   The function returns a list of ground attenuation values for each of the standard octave band frequencies
 
-    freq = [63,125,250,500,1000,2000,4000,8000]    # We use nominal frequencies for these calculations
+    octave_freqs  = [63,125,250,500,1000,2000,4000,8000]    # We use nominal frequencies for these calculations
+    # Determine which octave bands we actually need to calculate
+    needed_bands = set()
+    
+    for f in src_freq:
+        if f in octave_freqs:
+            # Exact match - only need this band
+            needed_bands.add(f)
+        else:
+            # Need to interpolate - find bracketing bands
+            for i in range(len(octave_freqs) - 1):
+                if octave_freqs[i] < f < octave_freqs[i+1]:
+                    needed_bands.add(octave_freqs[i])
+                    needed_bands.add(octave_freqs[i+1])
+                    break
+    
+    needed_bands = sorted(list(needed_bands))
 
     Gs=0.0  #Gs is the ground factor at the source
     Gr=0.0  #Gr is the ground factor at the receiver
@@ -40,6 +56,7 @@ def calcGndAtten(src, rec, study_area):
     Gs_list.append(flow[0])  # The source side is always there
     Gr_list.append(flow[-1]) # The receiver side is always there
 
+    # now walk through the impedance levels and determine the values
     for i in range(len(dist[1:-2])):
         if dist[i] <= src[2]*30:  #We are on the source side of the path
             Gs_list.append(flow[i])
@@ -76,15 +93,44 @@ def calcGndAtten(src, rec, study_area):
 
     Agr = []
 
-    for i in range(len(As)):
-        AttenSrc=eval(As[i])
-        AttenRec=eval(Ar[i])
-        AttenMid=eval(Am[i])
+    # Only calculate attenuation for needed octave bands
+    Agr_dict = {}
+    
+    for band in needed_bands:
+        idx = octave_freqs.index(band)
+        
+        AttenSrc = eval(As[idx])
+        AttenRec = eval(Ar[idx])
+        AttenMid = eval(Am[idx])
         AgrPrime = AttenSrc + AttenRec + AttenMid
-
+        
         Agr_final = (-10*math.log10(1+(10**(-AgrPrime/10)-1)*Kgeo))
+        Agr_dict[band] = max(0, Agr_final)
 
-        Agr.append(max(0,Agr_final))
+        # Now interpolate for requested frequencies
+    for f in src_freq:
+        if f in octave_freqs:
+            # Direct lookup
+            Agr.append(Agr_dict[f])
+        else:
+            # Logarithmic interpolation
+            for i in range(len(octave_freqs) - 1):
+                if octave_freqs[i] < f < octave_freqs[i+1]:
+                    f_low = octave_freqs[i]
+                    f_high = octave_freqs[i+1]
+                    
+                    # Interpolate in log space
+                    log_f = np.log10(f)
+                    log_f_low = np.log10(f_low)
+                    log_f_high = np.log10(f_high)
+                    
+                    interp_value = np.interp(
+                        log_f,
+                        [log_f_low, log_f_high],
+                        [Agr_dict[f_low], Agr_dict[f_high]]
+                    )
+                    Agr.append(interp_value)
+                    break
 
 #    print (Agr)
     return Agr

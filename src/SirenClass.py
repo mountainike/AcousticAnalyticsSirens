@@ -41,7 +41,7 @@ class Siren:
         self.source_level_file: str = source_level_file
         
         # Load source levels from file into dictionary
-        self.source_levels: Dict[float, float] = self._load_source_levels(source_level_file)
+        self.source_levels = self._load_source_levels(source_level_file)
 
         # --- Analysis Data (Populated after Calculation) ---
         # Stores the list of analysis points (Lat, Lon, Z_AGL) used by the propagation program.
@@ -157,17 +157,18 @@ class Siren:
             # This correctly handles path separators for all operating systems
             return os.path.join('GIS_out', filename_prefix)
     
-    def _load_source_levels(self, source_level_file: str) -> Dict[float, float]:
+    def _load_source_levels(self, source_level_file: str) -> np.ndarray:
         """
-        Loads source level data from a CSV file and returns a dictionary
-        mapping frequency (Hz) to sound level (dB).
+        Loads source level data from a CSV file and returns a 2D numpy array.
         
         Args:
             source_level_file: Path to the CSV file containing source levels.
                             First row: frequencies, Second row: sound levels
         
         Returns:
-            Dictionary mapping frequency to sound level {freq: level}
+            2D numpy array of shape [2, nfreq] where:
+                array[0, :] = frequencies (Hz) as integers
+                array[1, :] = sound levels (dB) as floats
         
         Raises:
             FileNotFoundError: If the source level file doesn't exist
@@ -183,18 +184,19 @@ class Siren:
                 if len(rows) != 2:
                     raise ValueError(f"Source level file must have exactly 2 rows (frequencies and levels), found {len(rows)}")
                 
-                frequencies = [float(val) for val in rows[0]]
-                levels = [float(val) for val in rows[1]]
+                frequencies = np.array([float(val) for val in rows[0]], dtype=float)
+                levels = np.array([float(val) for val in rows[1]], dtype=float)
                 
                 if len(frequencies) != len(levels):
                     raise ValueError(f"Mismatch between frequencies ({len(frequencies)}) and levels ({len(levels)})")
                 
-                # Create dictionary mapping frequency to level
-                source_level_dict = dict(zip(frequencies, levels))
+                # Create [2, nfreq] array - will be object dtype due to mixed types
+                # Or keep separate if you need strict typing
+                source_level_array = np.vstack([frequencies, levels])
                 
-                return source_level_dict
+                return source_level_array
                 
         except FileNotFoundError:
             raise FileNotFoundError(f"Source level file not found: {source_level_file}")
         except ValueError as e:
-            raise ValueError(f"Error parsing source level file: {e}")    
+            raise ValueError(f"Error parsing source level file: {e}")

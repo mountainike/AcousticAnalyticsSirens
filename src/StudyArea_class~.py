@@ -1,5 +1,6 @@
 import os
 import time
+import csv
 import ee
 import numpy as np
 from google.cloud import storage
@@ -31,7 +32,85 @@ class StudyArea:
     ELV = None
     IMP = None
     TCC = None
-    CHM = None
+    
+    @staticmethod
+    def _load_nlcd_impedance_map():
+        """
+        Loads the NLCD impedance mapping from a CSV file in the helper_files subdirectory.
+        
+        Returns:
+            dict: Dictionary mapping NLCD codes (int) to impedance factors (float)
+        """
+
+        import csv
+        import os
+        from pathlib import Path
+
+        # Get the directory where this script is located
+
+        script_dir = Path.cwd() 
+        
+        # Build path to the CSV file in helper_files subdirectory (OS-independent)
+        csv_path = os.path.join(script_dir, 'helper_files', 'NLCD_Surface_Classifications.csv')
+        
+        impedance_map = {}
+        
+        # Try different encodings (common for CSV files from different sources)
+        encodings_to_try = ['utf-8-sig', 'utf-8', 'latin-1', 'cp1252', 'iso-8859-1']
+        
+        csv_data = None
+        used_encoding = None
+        
+        for encoding in encodings_to_try:
+            try:
+                with open(csv_path, 'r', encoding=encoding) as csvfile:
+                    csv_data = csvfile.read()
+                    used_encoding = encoding
+                    break
+            except (UnicodeDecodeError, UnicodeError):
+                continue
+        
+        if csv_data is None:
+            raise ValueError(f"Could not decode CSV file with any common encoding. Tried: {encodings_to_try}")
+        
+        print(f"📄 CSV file encoding: {used_encoding}")
+        
+        try:
+            # Parse the CSV data
+            from io import StringIO
+            reader = csv.DictReader(StringIO(csv_data))
+            
+          # Strip whitespace from column headers to handle files with leading/trailing spaces
+            reader.fieldnames = [field.strip() if field else field for field in reader.fieldnames]
+
+            for row in reader:
+                # Extract NLCD code and impedance factor
+                # Strip whitespace and non-breaking spaces
+                nlcd_code_str = row['NLCD Classification'].strip().replace('\xa0', '').replace('\u00a0', '')
+                impedance_str = row['ISO 9613 designation'].strip().replace('\xa0', '').replace('\u00a0', '')
+                
+                # Convert to appropriate types
+                nlcd_code = int(nlcd_code_str)
+                impedance_factor = float(impedance_str)
+                
+                impedance_map[nlcd_code] = impedance_factor
+            
+            print(f"✅ Loaded NLCD impedance map from: {csv_path}")
+            print(f"   Total classifications loaded: {len(impedance_map)}")
+            
+        except FileNotFoundError:
+            print(f"❌ ERROR: NLCD classification file not found at: {csv_path}")
+            print(f"   Please ensure 'NLCD_Surface_Classifications.csv' exists in the 'helper_files' subdirectory.")
+            raise
+        except KeyError as e:
+            print(f"❌ ERROR: Expected column not found in CSV: {e}")
+            print(f"   Make sure CSV has columns: 'NLCD Classification' and 'ISO 9613 designation'")
+            raise
+        except Exception as e:
+            print(f"❌ ERROR: Failed to load NLCD impedance map: {e}")
+            raise
+        
+        return impedance_map
     
     def __init__(self, lower_left, upper_right, calcFoliage = False):
         """Initializes the StudyArea and attempts to fetch/load the raster."""
@@ -240,7 +319,10 @@ class StudyArea:
         # This simple, flat list format is the most reliable input for the GEE region parameter
         export_region = [min_lon, min_lat, max_lon, max_lat]
 
-        DEM = ee.Image('NASA/NASADEM_HGT/001').select('elevation')  #We may allow users to puck different terrain data later
+     # 1/3 arc second
+        DEM = ee.Image('USGS/3DEP/10m').select('elevation')  #We may allow users to puck different terrain data later
+     #   1 arc second
+#        DEM = ee.Image('NASA/NASADEM_HGT/001').select('elevation')  #We may allow users to puck different terrain data later
 
         clipped_dem = DEM.clip(self.gee_bounds)
 
@@ -323,11 +405,7 @@ class StudyArea:
         export_region = [min_lon, min_lat, max_lon, max_lat]
         # --- 1. DEFINE NLCD TO IMPEDANCE MAPPING ---
         
-        # This dictionary maps the NLCD classification code (the input value) 
-        # to a new acoustic factor (the output value).
-        # Acoustic Factor (0.0 = Fully Absorptive/Soft; 1.0 = Fully Reflective/Hard)
-        
-         # Load the NLCD classification to impedance mapping from CSV file
+        # Load the NLCD classification to impedance mapping from CSV file
         # This dictionary maps the NLCD classification code (the input value) 
         # to a new acoustic factor (the output value).
         # Acoustic Factor (0.0 = Fully Absorptive/Soft; 1.0 = Fully Reflective/Hard)
@@ -618,6 +696,18 @@ class StudyArea:
             print(f"❌ Error deleting GCS object: {e}")
             return False
 
+    def _get_platform_safe_path(self):
+        """Returns a cross-platform path for local file storage."""
+        from pathlib import Path
+        
+        # Use user's documents folder + app folder
+        base_path = Path.cwd()  / "tiffFiles"
+        
+        # Create directory if it doesn't exist
+        base_path.mkdir(parents=True, exist_ok=True)
+        
+        return str(base_path)    
+        
     def lineSamples(self, start, end, raster, num_samples):
         """
         Samples elevation values along a line between two geographic points.
@@ -649,63 +739,3 @@ class StudyArea:
         samples = [arr[0] for arr in sampled_data]        
 
         return samples
-    
-    def _get_platform_safe_path(self):
-        """Returns a cross-platform path for local file storage."""
-        from pathlib import Path
-        
-        # Use user's documents folder + app folder
-        base_path = Path.cwd()  / "tiffFiles"
-        
-        # Create directory if it doesn't exist
-        base_path.mkdir(parents=True, exist_ok=True)
-        
-        return str(base_path)    
-
-    @staticmethod
-    def _load_nlcd_impedance_map():
-        """
-        Loads the NLCD impedance mapping from a CSV file in the helper_files subdirectory.
-        
-        Returns:
-            dict: Dictionary mapping NLCD codes (int) to impedance factors (float)
-        """
-        # Get the directory where this script is located
-        from pathlib import Path
-        
-        # Use user's documents folder + app folder
-        base_path = Path.cwd()  / "helper_files"
-    
-        # Build path to the CSV file in helper_files subdirectory (OS-independent)
-        csv_path = os.path.join(base_path, 'NLCD_Surface_Classifications.csv')
-        
-        impedance_map = {}
-        
-        try:
-            with open(csv_path, 'r', encoding='utf-8') as csvfile:
-                reader = csv.DictReader(csvfile)
-                
-                for row in reader:
-                    # Extract NLCD code and impedance factor
-                    # Strip whitespace and non-breaking spaces
-                    nlcd_code_str = row['NLCD Classification'].strip().replace('\xa0', '')
-                    impedance_str = row['ISO 9613 designation'].strip().replace('\xa0', '')
-                    
-                    # Convert to appropriate types
-                    nlcd_code = int(nlcd_code_str)
-                    impedance_factor = float(impedance_str)
-                    
-                    impedance_map[nlcd_code] = impedance_factor
-            
-            print(f"✅ Loaded NLCD impedance map from: {csv_path}")
-            print(f"   Total classifications loaded: {len(impedance_map)}")
-            
-        except FileNotFoundError:
-            print(f"❌ ERROR: NLCD classification file not found at: {csv_path}")
-            print(f"   Please ensure 'NLCD_Surface_Classifications.csv' exists in the 'helper_files' subdirectory.")
-            raise
-        except Exception as e:
-            print(f"❌ ERROR: Failed to load NLCD impedance map: {e}")
-            raise
-        
-        return impedance_map

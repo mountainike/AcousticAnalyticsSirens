@@ -25,7 +25,7 @@ let activeMarkerId = null; // ID of the marker currently being moved or edited
 let activeSirenId = null; // ID of the currently selected/active siren
 
 // Constants used for siren categorization in the properties dialog
-const SIREN_TYPES = ['Type A', 'Type B', 'Type C', 'Type D'];
+let SIREN_TYPES = ['Type A', 'Type B', 'Type C', 'Type D']; // Default fallback
 const API_KEY = 'AIzaSyDoMDRhqYGxyFzZHkYnPm6QZjxjWA-ZvhM';
 
 // --- 1. INITIALIZATION & COMMUNICATION SETUP ---
@@ -53,6 +53,22 @@ function initMap() {
 
     // Setup initial event listener for placing a new siren
     map.addListener('rightclick', handleMapRightClick);
+}
+
+/**
+ * Receives the actual loaded siren types from Python.
+ * Called by Python after the page loads.
+ */
+function setSirenTypes(sirenTypesJson) {
+    try {
+        const types = JSON.parse(sirenTypesJson);
+        if (types && types.length > 0) {
+            SIREN_TYPES = types;
+            console.log('Siren types loaded from Python:', SIREN_TYPES);
+        }
+    } catch (e) {
+        console.error('Error parsing siren types:', e);
+    }
 }
 
 /**
@@ -336,7 +352,7 @@ function addSiren(lat, lng, name = null, height = null, sirenType = null) {
         lat: lat,
         lng: lng,
         height: height || 50.0,
-        sirenType: sirenType || 'Type A'
+        sirenType: sirenType || SIREN_TYPES[0]
     };
 
     // 2. Create custom marker content
