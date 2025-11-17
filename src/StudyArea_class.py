@@ -17,7 +17,10 @@ FILE_EXTENSION = '.tif'
 ELV_BASE_NAME = 'AOI_DEM'
 IMP_BASE_NAME = 'AOI_SURF'
 DRIVE_FOLDER_NAME = 'GEE_Exports'
-DEM_ASSET_ID = 'CGIAR/SRTM90_V4'
+DEM_ASSET_ID_90m = 'CGIAR/SRTM90_V4'  #90 m resolution
+DEM_ASSET_ID_10m = 'USGS/3DEP/10m' # 10m resolution
+DEM_ASSET_ID_30m = 'NASA/NASADEM_HGT/001' # 30 m resolution
+
 OUTPUT_RESOLUTION_METERS = 30 
 TCC_BASE_NAME = 'AOI_TCC'
 CHM_BASE_NAME = 'AOI_CHM'
@@ -530,7 +533,7 @@ class StudyArea:
         ee.Initialize()
         
         self.gee_bounds = self._get_gee_bounds()
-        dem = ee.Image(DEM_ASSET_ID)
+        dem = ee.Image(DEM_ASSET_ID_30m)
         clipped_dem = dem.clip(self.gee_bounds)
         
         min_lon = min(self.lower_left[0], self.upper_right[0])
