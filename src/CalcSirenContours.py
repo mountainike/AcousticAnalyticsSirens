@@ -16,7 +16,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 # Conversion factor (Feet to Meters)
 FEET_TO_METERS = 0.3048
-
+ref_dist = 100/3.2808  #Refernce distance is 100 feet
 
 class CalculationCancelledException(Exception):
     """Exception raised when user cancels the calculation."""
@@ -96,21 +96,31 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
             siren.analysis_points = None
 
             src = [siren.lat, siren.lng, siren.height_ft * FEET_TO_METERS]
-
+            src_hgt = siren.height_ft * FEET_TO_METERS
             # A. Create the polar grid (populates siren.analysis_points)
             if progress_signals:
                 progress_signals.status_update.emit(
                     f"Creating analysis grid for {siren.name}..."
                 )
             
+            # Create the grid of analysis points for this siren
             siren.create_polar_grid(polar_res_meters, grid_height_meters, max_distance_meters)
-     
+
+            # Pre-compute distances
+            siren.precompute_distances(study_area)
+            
+            # Pre-compute line samples (uses siren.NUM_SAMPLES automatically)
+            siren.precompute_line_samples(study_area, include_foliage=True)
+
+            # Vectorized calculation of divergence attenuation for all receivers
+            Adiv = 20 * np.log10(siren.distances_3d / ref_dist)
+
             # Compute the atmospheric absorption per meter for this siren
             Aatm_per_meter = np.array(AtmoAtten.Calc_Aatm(
                 atm_press, temp_c, relhum, siren.source_levels[0, :]
             ))       
 
-            # B. Perform elevation and propagation calculations
+            # Perform elevation and propagation calculations
             if siren.analysis_points:
                 total_points = len(siren.analysis_points)
                 print(f"  > Analyzing Siren {siren.name} with {total_points} points.")
@@ -131,34 +141,40 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
                                 siren_counter, total_sirens, point_idx, total_points
                             )
 
-                    # Perform acoustic calculations
-                    Adiv_1, distance_3d_m, dp = DivAtten.DivAtten(src, rec, study_area)
-                    Adiv = [Adiv_1] * len(siren.source_levels[0, :])
+                    # Receiver height
+                    rec_hgt = rec[2]
 
+                    # Horizontal distance
+                    dp = siren.horizontal_distances[point_idx]
                     # Compute the ground attenuation (always >=0)
                     Agr = np.array(GroundAtten.calcGndAtten(
-                        src, rec, study_area, siren.source_levels[0, :]
+                        src_hgt, rec_hgt , siren.source_levels[0, :], siren.distance_samples[point_idx,:], siren.impedance_line_samples[point_idx,:]
                     ))
 
                     # Compute the insertion loss
                     Dz = np.array(ScreeningAtten.calcScreen(
-                        src, rec, study_area, siren.source_levels[0, :]
+                        src_hgt,
+                        rec_hgt,
+                        siren.distances_3d[point_idx],
+                        siren.distance_samples[point_idx,:],
+                        siren.elevation_line_samples[point_idx,:],
+                        siren.source_levels[0, :]
                     ))
                     
                     # Now compute the barrier attenuation
                     Abar = np.maximum(0, Dz - np.maximum(0, Agr))
 
                     Amisc = np.array([0] * len(siren.source_levels[0, :]))
-                    Aatm = np.array(Aatm_per_meter) * distance_3d_m
+                    Aatm = np.array(Aatm_per_meter) * siren.distances_3d[point_idx]
 
-                    A = Adiv + Aatm + Agr + Abar + Amisc
+                    A = Adiv[point_idx] + Aatm + Agr + Abar + Amisc
                     received_level = siren.source_levels[1, :] - np.array(A)
 
                     # Calculate Cmet
-                    if dp <= (10 * (src[2] + rec[2])):
+                    if dp <= (10 * (src_hgt + rec_hgt)):
                         Cmet = 0
                     else:
-                        Cmet = C0 * (1 - 10 * (src[2] + rec[2]) / dp)
+                        Cmet = C0 * (1 - 10 * (src_hgt + rec_hgt) / dp)
 
                     dBA = AWeight(received_level, siren.source_levels[0, :]) - Cmet
                     dBC = CWeight(received_level, siren.source_levels[0, :]) - Cmet

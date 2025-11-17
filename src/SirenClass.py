@@ -1,6 +1,6 @@
 import uuid
 import math
-import numpy as np # Adding numpy for potential future math ops
+import numpy as np
 from geopy.distance import geodesic
 from geopy.point import Point
 from typing import List, Tuple, Optional, Dict, Any
@@ -11,13 +11,18 @@ import os
 # (latitude, longitude, Z_AGL in meters)
 AnalysisPoint = Tuple[float, float, float] 
 # (dBA, dBC)
-AcousticResult = Tuple[float, float] 
+AcousticResult = Tuple[float, float]
 
 class Siren:
     """
     Represents a single siren unit and holds all data necessary for acoustic 
     analysis, including its location, source level characteristics, and 
     the resulting analysis grid and acoustic results.
+    
+    NEW IN THIS VERSION:
+    - Pre-computed distances (2D and 3D) for all analysis points
+    - Batch-computed line samples for ALL rasters (impedance, elevation, canopy, etc.)
+    - Optimized for high-performance acoustic calculations
     """
     
     def __init__(self, 
@@ -27,6 +32,7 @@ class Siren:
                  height_ft: float, 
                  source_level_file: str,
                  siren_type: str,
+                 num_samples: int = 100,
                  siren_id: Optional[str] = None):
         
         # --- Core Data (Received from the GUI/CSV) ---
@@ -35,7 +41,11 @@ class Siren:
         self.lat: float = lat
         self.lng: float = lng
         self.height_ft: float = height_ft
+        self.height_m: float = height_ft * 0.3048  # Convert to meters
         self.siren_type: str = siren_type
+        
+        # Configuration for line sampling (set globally from app.py)
+        self.NUM_SAMPLES: int = num_samples
         
         # Core property for analysis: Link to the source sound file/characteristics
         self.source_level_file: str = source_level_file
@@ -53,6 +63,25 @@ class Siren:
         
         # Stores the boundary (N, E, S, W) of the analysis grid, if needed.
         self.grid_bounds: Optional[Tuple[float, float, float, float]] = None
+        
+        # --- Pre-computed Data for Performance (Populated by precompute methods) ---
+        # Pre-computed distances for fast divergence attenuation calculations
+        self.horizontal_distances: Optional[np.ndarray] = None  # Total 2D ground distances in meters
+        self.distances_3d: Optional[np.ndarray] = None          # Total 3D distances in meters
+        
+        # Pre-computed divergence attenuation (dB) for each receiver
+        self.Adiv: Optional[np.ndarray] = None  # Shape: (n_receivers,) - divergence attenuation in dB
+        
+        # Pre-computed line samples for ground attenuation calculations
+        # Each is a 2D array of shape (n_receivers, NUM_SAMPLES)
+        self.impedance_line_samples: Optional[np.ndarray] = None     # Acoustic impedance values
+        self.elevation_line_samples: Optional[np.ndarray] = None     # Elevation values along path
+        self.canopy_cover_line_samples: Optional[np.ndarray] = None  # Tree canopy cover (future)
+        self.canopy_height_line_samples: Optional[np.ndarray] = None # Tree height (future)
+        self.distance_samples: Optional[np.ndarray] = None           # Distance along path (0 to horizontal_distance)
+        
+        # Pre-computed point elevations for divergence calculations
+        self.receiver_ground_elevations: Optional[np.ndarray] = None  # Ground elevation at each receiver
         
     def __repr__(self) -> str:
         """A friendly representation for debugging."""
@@ -80,6 +109,7 @@ class Siren:
             height_ft=data.get('height', 50.0), # Note: JS sends 'height'
             siren_type=data.get('sirenType', 'Type A'),
             source_level_file=data.get('source_level_file', 'default.csv'),
+            num_samples=data.get('num_samples', 100),  # Default to 100 if not provided
             siren_id=data.get('id')
         )
         
@@ -128,8 +158,6 @@ class Siren:
                 # Use geopy to calculate the destination point (accurate over long distances)
                 dest_point = geodesic(meters=current_radius_m).destination(siren_point, bearing)
                 
-                # Compute the ground elevation for the destination point
-
                 # Analysis point tuple: (latitude, longitude, Z_AGL)
                 analysis_point: AnalysisPoint = (dest_point.latitude, 
                                                  dest_point.longitude, 
@@ -139,23 +167,207 @@ class Siren:
 
         print(f"Siren {self.name}: Created {len(self.analysis_points)} analysis points up to {max_distance_meters}m.")
 
+    def precompute_distances(self, study_area, ref_dist: float = 100/3.2808):
+        """
+        Pre-compute horizontal and 3D distances from siren to all analysis points,
+        and calculate divergence attenuation.
+        
+        This dramatically speeds up divergence attenuation calculations by eliminating
+        repeated geodesic distance calculations and elevation lookups.
+        
+        Args:
+            study_area: StudyArea object with loaded elevation raster
+            ref_dist: Reference distance for divergence calculation in meters 
+                     (default: 100 feet = 30.48m)
+            
+        Populates:
+            self.horizontal_distances: np.ndarray of 2D ground distances (meters)
+            self.distances_3d: np.ndarray of 3D distances including elevation (meters)
+            self.Adiv: np.ndarray of divergence attenuation (dB)
+            self.receiver_ground_elevations: np.ndarray of ground elevations at receivers
+        """
+        if self.analysis_points is None:
+            raise ValueError("Must call create_polar_grid() before precompute_distances()")
+        
+        n_receivers = len(self.analysis_points)
+        
+        # Initialize arrays
+        self.horizontal_distances = np.zeros(n_receivers)
+        self.distances_3d = np.zeros(n_receivers)
+        
+        # Get source elevation from raster
+        src_ground_elv = study_area.get_value_at_point(self.lat, self.lng, 'ELV')
+        src_z_msl = src_ground_elv + self.height_m  # Source height above mean sea level
+        
+        # Batch sample receiver ground elevations (vectorized)
+        receiver_coords = [(pt[0], pt[1]) for pt in self.analysis_points]
+        self.receiver_ground_elevations = study_area.batch_sample_points(receiver_coords, 'ELV')
+        
+        # Calculate all distances at once
+        siren_point = Point(self.lat, self.lng)
+        
+        for i, rec_point in enumerate(self.analysis_points):
+            # Horizontal distance using geodesic
+            geo_rec_pt = Point(rec_point[0], rec_point[1])
+            self.horizontal_distances[i] = geodesic(siren_point, geo_rec_pt).meters
+            
+            # Receiver height above mean sea level
+            rec_z_msl = self.receiver_ground_elevations[i] + rec_point[2]
+            
+            # Vertical distance
+            vertical_distance = abs(src_z_msl - rec_z_msl)
+            
+            # 3D distance using Pythagorean theorem
+            self.distances_3d[i] = math.sqrt(self.horizontal_distances[i]**2 + vertical_distance**2)
+        
+        
+        print(f"Siren {self.name}: Pre-computed distances for {n_receivers} receivers.")
+        print(f"  Distance range: {self.horizontal_distances.min():.1f}m - {self.horizontal_distances.max():.1f}m")
+ #       print(f"  Divergence attenuation range: {self.Adiv.min():.1f} dB - {self.Adiv.max():.1f} dB")
+
+    def precompute_line_samples(self, study_area, include_foliage: bool = False):
+        """
+        Pre-compute line samples for ALL rasters needed for acoustic calculations.
+        
+        This uses full vectorization to process all receiver lines simultaneously,
+        providing massive speedup for ground attenuation calculations.
+        
+        Args:
+            study_area: StudyArea object with loaded rasters
+            include_foliage: If True, also pre-compute canopy cover and height samples
+            
+        Populates:
+            self.impedance_line_samples: (n_receivers, NUM_SAMPLES) array
+            self.elevation_line_samples: (n_receivers, NUM_SAMPLES) array
+            self.distance_samples: (n_receivers, NUM_SAMPLES) array - distance along path
+            self.canopy_cover_line_samples: (n_receivers, NUM_SAMPLES) array (if include_foliage)
+            self.canopy_height_line_samples: (n_receivers, NUM_SAMPLES) array (if include_foliage)
+        """
+        if self.analysis_points is None:
+            raise ValueError("Must call create_polar_grid() before precompute_line_samples()")
+        
+        if self.horizontal_distances is None:
+            raise ValueError("Must call precompute_distances() before precompute_line_samples()")
+        
+        n_receivers = len(self.analysis_points)
+        src = (self.lat, self.lng, self.height_m)
+        
+        print(f"Siren {self.name}: Pre-computing line samples...")
+        print(f"  Processing {n_receivers} lines with {self.NUM_SAMPLES} samples each...")
+        
+        # Pre-compute impedance line samples (always needed for ground attenuation)
+        if 'IMP' in study_area.rasters:
+            self.impedance_line_samples = study_area.batch_line_samples(
+                src, self.analysis_points, self.NUM_SAMPLES, 'IMP'
+            )
+            print(f"  ✅ Impedance samples: {self.impedance_line_samples.shape}")
+        else:
+            print(f"  ⚠️  Impedance raster not available")
+        
+        # Pre-compute elevation line samples (may be needed for terrain screening)
+        if 'ELV' in study_area.rasters:
+            self.elevation_line_samples = study_area.batch_line_samples(
+                src, self.analysis_points, self.NUM_SAMPLES, 'ELV'
+            )
+            print(f"  ✅ Elevation samples: {self.elevation_line_samples.shape}")
+        else:
+            print(f"  ⚠️  Elevation raster not available")
+        
+        # Pre-compute distance samples (distance along path from source)
+        # For each receiver, create array from 0 to horizontal_distance[receiver]
+        self.distance_samples = np.zeros((n_receivers, self.NUM_SAMPLES))
+        for i in range(n_receivers):
+            self.distance_samples[i, :] = np.linspace(0, self.horizontal_distances[i], self.NUM_SAMPLES)
+        print(f"  ✅ Distance samples: {self.distance_samples.shape}")
+        
+        # Pre-compute foliage samples if requested
+        if include_foliage:
+            if 'TCC' in study_area.rasters:
+                self.canopy_cover_line_samples = study_area.batch_line_samples(
+                    src, self.analysis_points, self.NUM_SAMPLES, 'TCC'
+                )
+                print(f"  ✅ Canopy cover samples: {self.canopy_cover_line_samples.shape}")
+            else:
+                print(f"  ⚠️  Tree canopy cover raster not available")
+            
+            if 'CHM' in study_area.rasters:
+                self.canopy_height_line_samples = study_area.batch_line_samples(
+                    src, self.analysis_points, self.NUM_SAMPLES, 'CHM'
+                )
+                print(f"  ✅ Canopy height samples: {self.canopy_height_line_samples.shape}")
+            else:
+                print(f"  ⚠️  Canopy height raster not available")
+        
+        print(f"  Total memory for line samples: ~{self._estimate_line_sample_memory():.1f} MB")
+
+    def _estimate_line_sample_memory(self) -> float:
+        """Estimate memory usage of pre-computed line samples in MB."""
+        memory_bytes = 0
+        
+        if self.impedance_line_samples is not None:
+            memory_bytes += self.impedance_line_samples.nbytes
+        if self.elevation_line_samples is not None:
+            memory_bytes += self.elevation_line_samples.nbytes
+        if self.distance_samples is not None:
+            memory_bytes += self.distance_samples.nbytes
+        if self.canopy_cover_line_samples is not None:
+            memory_bytes += self.canopy_cover_line_samples.nbytes
+        if self.canopy_height_line_samples is not None:
+            memory_bytes += self.canopy_height_line_samples.nbytes
+        
+        return memory_bytes / (1024 * 1024)  # Convert to MB
+
+    def get_line_samples(self, receiver_index: int, raster_type: str = 'IMP') -> np.ndarray:
+        """
+        Get pre-computed line samples for a specific receiver.
+        
+        Args:
+            receiver_index: Index of the receiver in self.analysis_points
+            raster_type: Which raster samples to return ('IMP', 'ELV', 'TCC', 'CHM')
+            
+        Returns:
+            np.ndarray: Line samples of length FIXED_NUM_SAMPLES
+            
+        Example:
+            >>> impedance_along_path = siren.get_line_samples(0, 'IMP')
+            >>> elevation_along_path = siren.get_line_samples(0, 'ELV')
+        """
+        raster_map = {
+            'IMP': self.impedance_line_samples,
+            'ELV': self.elevation_line_samples,
+            'TCC': self.canopy_cover_line_samples,
+            'CHM': self.canopy_height_line_samples
+        }
+        
+        samples = raster_map.get(raster_type)
+        
+        if samples is None:
+            raise ValueError(f"Line samples for '{raster_type}' have not been pre-computed. "
+                           f"Call precompute_line_samples() first.")
+        
+        if receiver_index < 0 or receiver_index >= len(self.analysis_points):
+            raise IndexError(f"Receiver index {receiver_index} out of range "
+                           f"(0 to {len(self.analysis_points)-1})")
+        
+        return samples[receiver_index]
+
     def generate_unique_filename(self) -> str:
-            """
-            Generates a unique filename hash based on siren identity (Name, Lat, Lon)
-            and prepends the required 'GIS_out/' subdirectory.
-            """
-            # Create a string combining the critical, identifying properties
-            identifier_string = f"{self.name}_{self.lat:.6f}_{self.lng:.6f}"
-            
-            # Use SHA256 to create a deterministic hash
-            hash_object = hashlib.sha256(identifier_string.encode())
-            
-            # Create the filename prefix
-            filename_prefix = f"siren_contour_{hash_object.hexdigest()[:16]}"
-            
-            # Join the subdirectory with the filename using os.path.join
-            # This correctly handles path separators for all operating systems
-            return os.path.join('GIS_out', filename_prefix)
+        """
+        Generates a unique filename hash based on siren identity (Name, Lat, Lon)
+        and prepends the required 'GIS_out/' subdirectory.
+        """
+        # Create a string combining the critical, identifying properties
+        identifier_string = f"{self.name}_{self.lat:.6f}_{self.lng:.6f}"
+        
+        # Use SHA256 to create a deterministic hash
+        hash_object = hashlib.sha256(identifier_string.encode())
+        
+        # Create the filename prefix
+        filename_prefix = f"siren_contour_{hash_object.hexdigest()[:16]}"
+        
+        # Join the subdirectory with the filename using os.path.join
+        # This correctly handles path separators for all operating systems
+        return os.path.join('GIS_out', filename_prefix)
     
     def _load_source_levels(self, source_level_file: str) -> np.ndarray:
         """
@@ -167,7 +379,7 @@ class Siren:
         
         Returns:
             2D numpy array of shape [2, nfreq] where:
-                array[0, :] = frequencies (Hz) as integers
+                array[0, :] = frequencies (Hz) as floats
                 array[1, :] = sound levels (dB) as floats
         
         Raises:
@@ -190,8 +402,7 @@ class Siren:
                 if len(frequencies) != len(levels):
                     raise ValueError(f"Mismatch between frequencies ({len(frequencies)}) and levels ({len(levels)})")
                 
-                # Create [2, nfreq] array - will be object dtype due to mixed types
-                # Or keep separate if you need strict typing
+                # Create [2, nfreq] array
                 source_level_array = np.vstack([frequencies, levels])
                 
                 return source_level_array

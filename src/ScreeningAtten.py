@@ -7,7 +7,7 @@ from scipy.spatial import ConvexHull
 from scipy.spatial.distance import euclidean
 import matplotlib.pyplot as plt
 
-def calcScreen(src, rec, study_area, freq, plot_barrier=False):
+def calcScreen(src_hgt, rec_hgt, dp, x_array, y_array, freq, plot_barrier=False):
 
 ##############################################################################################################
 #
@@ -15,9 +15,11 @@ def calcScreen(src, rec, study_area, freq, plot_barrier=False):
 #   This algorithm will compute the barrier attenuation based on ISO 9613 - Part 2 (2024)
 #
 #   Input
-#   src is the position of the source in [x, y, z]
-#   rec is the position of the reciever in [x, y, z]
-#   study_area is a rasterio object with the terrain raster
+#   src_hgt is the height of the source in meters
+#   rec is the height of the reciever in meters
+#   x_array is an array of distances from the source to the receiver
+#   y_array is an array of ground elevations between the source and the receiver
+#   dp is the total 3D distance from the source to the receiver
 #   freq is a list with the source frequencies.    
 #
 #   src has the coordinates of the source in WGS84
@@ -28,22 +30,12 @@ def calcScreen(src, rec, study_area, freq, plot_barrier=False):
 
     lambda_vals = [340/f for f in freq]  # Wavelengths in meters (speed of sound ~343 m/s)
 
-    if study_area.IMP.crs.linear_units =='metre':
-        dp_flat = euclidean(src[:2],rec[:2]) #The total path distance along the ground
-    else:
-        dp_flat = geodesic(src[:2],rec[:2]).meters #The total path distance along the ground
-
-    dp = math.sqrt(dp_flat**2 + (src[2] - rec[2])**2) #The total path distance from the source to the receiver
-    num_samples = min(100, max(2,math.trunc(dp_flat/study_area.ELV.resolution)))  #We will take one sample per meter of path length
-    #num_samples = 3*max(2,math.trunc(dp/study_area.IMP.resolution)) #We will take one sample per meter of path length
-
-    x_array = np.linspace(0, dp_flat, num_samples)  #An array of distances along the path
-    y_array = np.array(study_area.lineSamples(src[0:2], rec[0:2], study_area.ELV, num_samples=num_samples))  #An array of elevation values along the path
+    num_samples = len(x_array)
 
     #We are creating a version of the profile that has the source and receiver height baked in
     y_array_modified = y_array.copy()
-    y_array_modified[0] += src[2]
-    y_array_modified[-1] += rec[2]
+    y_array_modified[0] += src_hgt
+    y_array_modified[-1] += rec_hgt
     
     points_array = np.column_stack((x_array, y_array))
     points_array_modified = np.column_stack((x_array, y_array_modified))
@@ -52,15 +44,16 @@ def calcScreen(src, rec, study_area, freq, plot_barrier=False):
         screening_path_points = pathLength(points_array_modified, 0)  #This returns the screening path
 
         if plot_barrier:
-            plot_screen_path(points_array, screening_path_points, src[2], rec[2])
+            plot_screen_path(points_array, screening_path_points, src_hgt, rec_hgt)
             print("Line of sight is broken")
 
-        Dz = caclBarrier(screening_path_points, lambda_vals)        
+        Dz = caclBarrier_noLOS(screening_path_points, lambda_vals)        
     else:
 #        print("Line of sight is not broken")
-        # No need for any further calculations - Abar = 0
-    #        zn = iso_9613_2_max_negative_path_difference(points_array, hs, hr)
-        #Build the 2 point screening path
+        # We are going to return a 0 for attenuation for now.
+        # We compute the max hight over the terrain
+        #zn = iso_9613_2_max_negative_path_difference(points_array, src_hgt, rec_hgt)
+        
         screening_path_points = []
         screening_path_points.append([0,y_array_modified[0]])
         screening_path_points.append([dp,y_array_modified[-1]])
@@ -72,7 +65,7 @@ def calcScreen(src, rec, study_area, freq, plot_barrier=False):
 
     return Dz    
 
-def caclBarrier(screening_path_points, lambda_vals):
+def caclBarrier_noLOS(screening_path_points, lambda_vals):
 
     Dz=[]  #The output array of attenuation
 
@@ -94,13 +87,7 @@ def caclBarrier(screening_path_points, lambda_vals):
         else:
             C3 = (1+(5*wavelength/e)**2) / ((1/3)+(5*wavelength/e)**2)  # Equation 20
 
-        zmin = -2*wavelength/(C2*C3)
-
-        #Calculations based on the 1996 version
-        if z>0:
-            Kmet = math.exp(-(1/2000) * math.sqrt(dss * dsr * d / (2 * z)))
-        else:
-            Kmet = 1
+        Kmet = math.exp(-(1/2000) * math.sqrt(dss * dsr * d / (2 * z)))
 
         Dzlg = 3 + C2 * C3 * z * Kmet/wavelength
 
@@ -120,7 +107,7 @@ def caclBarrier(screening_path_points, lambda_vals):
         #Dz.append(10* math.log10(1+(2+((C2*C3*z)/wavelength))*Kmet))
 
     return Dz
-    
+
 def pathLength(points_array, wavelength):
     """
     Computes the length of the upper boundary (Upper Convex Hull) 
@@ -286,7 +273,7 @@ def iso_9613_2_max_negative_path_difference(profile_array, hs, hr):
     d = euclidean(P1, PN)
     
     # Horizontal projected distance dp (difference in X-coordinates)
-    dp = abs(P1[0] - PN[0])
+    dp = profile_array[0,-1]
     
     # --- 1. Define the Line-of-Sight Equation (S-R) ---
     

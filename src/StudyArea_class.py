@@ -218,6 +218,74 @@ class StudyArea:
         
         return samples
 
+    def batch_line_samples(self, src, receivers, num_samples, raster_key='IMP'):
+        """
+        FULLY VECTORIZED: Sample lines from one source to many receivers simultaneously.
+        
+        This method processes ALL lines at once using numpy broadcasting, providing
+        massive speedup compared to processing each line individually.
+        
+        Args:
+            src: Source position tuple (lat, lon, z_agl)
+            receivers: List/array of receiver positions [(lat, lon, z_agl), ...]
+            num_samples: Fixed number of samples per line (e.g., 100)
+            raster_key: Which raster to sample (default 'IMP' for impedance)
+            
+        Returns:
+            np.ndarray: Array of shape (n_receivers, num_samples) with sampled values
+            
+        Example:
+            >>> # Sample impedance along 10,000 lines with 100 points each
+            >>> src = (35.2271, -80.8431, 50.0)
+            >>> receivers = [(35.23, -80.85, 1.4), (35.24, -80.86, 1.4), ...]
+            >>> samples = study_area.batch_line_samples(src, receivers, 100, 'IMP')
+            >>> samples.shape  # (10000, 100)
+        """
+        if raster_key not in self.rasters:
+            raise ValueError(f"Raster '{raster_key}' not loaded")
+        
+        raster = self.rasters[raster_key]
+        data = raster['data']
+        transform = raster['transform']
+        nodata = raster['nodata'] if raster['nodata'] is not None else np.nan
+        
+        # Convert receivers to array: shape (n_receivers, 3)
+        receivers = np.array(receivers)
+        n_receivers = len(receivers)
+        
+        # Create interpolation parameter: shape (num_samples,)
+        t = np.linspace(0, 1, num_samples)
+        
+        # Broadcast to create ALL interpolated points at once
+        # Result shape: (n_receivers, num_samples)
+        # For each receiver, interpolate from src to that receiver
+        lons = src[1] + (receivers[:, 1:2] - src[1]) * t[np.newaxis, :]
+        lats = src[0] + (receivers[:, 0:1] - src[0]) * t[np.newaxis, :]
+        
+        # Flatten for coordinate conversion: (n_receivers * num_samples,)
+        lons_flat = lons.ravel()
+        lats_flat = lats.ravel()
+        
+        # Convert ALL geographic coordinates to pixel coordinates at once
+        rows, cols = rowcol(transform, lons_flat, lats_flat)
+        
+        # Vectorized bounds checking
+        valid_mask = ((rows >= 0) & (rows < data.shape[0]) & 
+                      (cols >= 0) & (cols < data.shape[1]))
+        
+        # Initialize output with nodata
+        samples_flat = np.full(len(rows), nodata, dtype=np.float64)
+        
+        # Sample all valid points at once
+        valid_rows = rows[valid_mask].astype(int)
+        valid_cols = cols[valid_mask].astype(int)
+        samples_flat[valid_mask] = data[valid_rows, valid_cols]
+        
+        # Reshape back to (n_receivers, num_samples)
+        samples = samples_flat.reshape(n_receivers, num_samples)
+        
+        return samples
+
     def _calculate_resolution(self, center):
         """Calculate raster resolution in meters (for backward compatibility)."""
         raster = self.rasters.get('ELV')

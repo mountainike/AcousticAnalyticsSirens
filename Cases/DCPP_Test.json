@@ -1,0 +1,25 @@
+{
+  "version": "1.0",
+  "case_name": "DCPP_Test",
+  "sirens": [
+    {
+      "id": "5e16c446-0fee-4c1c-bad1-eb62a36af738",
+      "name": "204",
+      "lat": 35.267966,
+      "lng": -120.809506,
+      "height": 50,
+      "sirenType": "FS_2001-SNRB",
+      "contour_file_path": null
+    }
+  ],
+  "parameters": {
+    "grid_spacing_m": 100.0,
+    "grid_height_m": 1.8,
+    "calc_distance_m": 5000.0,
+    "smallest_feature_acres": 7.0,
+    "temperature_c": 15.9,
+    "relative_humidity_pct": 78.2,
+    "atm_pressure_kpa": 100.76,
+    "meteorological_factor": 5.0
+  }
+}

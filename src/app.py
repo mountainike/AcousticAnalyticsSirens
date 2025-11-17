@@ -30,6 +30,7 @@ warnings.filterwarnings('error')
 # Conversion Constants (Used internally for display/storage consistency)
 FEET_TO_METERS = 0.3048
 METERS_TO_FEET = 1 / FEET_TO_METERS # approx 3.28084
+NUM_SAMPLES = 100
 
 # --- New Persistent Widget for Siren Details ---
 class SirenDetailsEditor(QWidget):
@@ -601,6 +602,7 @@ class SirenAnalysisApp(QMainWindow):
                     height_ft=siren_dict.get('height', 50.0),
                     source_level_file=source_file,
                     siren_type=siren_dict.get('sirenType', 'Type A'),
+                    num_samples=NUM_SAMPLES,
                     siren_id=siren_id
                 )
                 self.siren_objects.append(new_siren)
