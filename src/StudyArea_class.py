@@ -1,14 +1,19 @@
+"""
+Simplified StudyArea_class.py using RasterManager
+
+This version delegates all raster fetching/tiling logic to RasterManager,
+keeping StudyArea focused on spatial operations and data access.
+"""
+
 import os
-import time
-import csv
-import ee
 import numpy as np
-from google.cloud import storage
 from geopy.distance import geodesic
 import rasterio
 from rasterio.transform import rowcol
 from scipy.spatial.distance import euclidean
-from pyproj import Geod
+
+# Import the new RasterManager
+from RasterManager import RasterManager, preprocess_nlcd_impedance, preprocess_nlcd_band
 
 # --- Global Configuration Constants ---
 COORDINATE_PRECISION = 4
@@ -16,24 +21,19 @@ FILENAME_SEPARATOR = '__'
 FILE_EXTENSION = '.tif'
 ELV_BASE_NAME = 'AOI_DEM'
 IMP_BASE_NAME = 'AOI_SURF'
-DRIVE_FOLDER_NAME = 'GEE_Exports'
-DEM_ASSET_ID_90m = 'CGIAR/SRTM90_V4'  #90 m resolution
-DEM_ASSET_ID_10m = 'USGS/3DEP/10m' # 10m resolution
-DEM_ASSET_ID_30m = 'NASA/NASADEM_HGT/001' # 30 m resolution
-
-OUTPUT_RESOLUTION_METERS = 30 
 TCC_BASE_NAME = 'AOI_TCC'
 CHM_BASE_NAME = 'AOI_CHM'
+
+# DEM Configuration
+DEM_ASSET_ID = 'CGIAR/SRTM90_V4'
+OUTPUT_RESOLUTION_METERS = 90  # Match native resolution
 
 class StudyArea:
     """
     Manages the geographic boundaries, caching status, and data access 
     for a study area defined by a bounding box.
     
-    NEW IN THIS VERSION:
-    - Rasters are loaded into memory as numpy arrays during initialization
-    - Fast lookup methods eliminate repeated disk I/O
-    - Flexible architecture for adding new raster types
+    Uses RasterManager for all GEE fetching and tiling operations.
     """
     
     def __init__(self, lower_left, upper_right, calcFoliage=False):
@@ -50,75 +50,92 @@ class StudyArea:
         self.upper_right = upper_right
         self.center = center
 
+        # Initialize RasterManager
+        self.raster_manager = RasterManager(
+            local_path=self.localPath,
+            bucket_name=self.bucket_name,
+            resolution_meters=OUTPUT_RESOLUTION_METERS
+        )
+
         # Dictionary to store raster metadata and arrays
         self.rasters = {}
         
         # Initialize elevation raster
-        self._init_raster('ELV', ELV_BASE_NAME, self._fetch_and_cache_elv_raster)
+        self._init_raster('ELV', DEM_ASSET_ID, ELV_BASE_NAME)
         
-        # Initialize impedance raster
-        self._init_raster('IMP', IMP_BASE_NAME, self._fetch_and_cache_imp_raster)
+        # Initialize impedance raster (requires preprocessing)
+        impedance_map = self._load_nlcd_impedance_map()
+        self._init_raster('IMP', 'NLCD_IMPEDANCE', IMP_BASE_NAME,
+                         preprocessing=preprocess_nlcd_impedance(impedance_map))
         
         # Initialize foliage rasters if requested
         if calcFoliage:
-            self._init_raster('TCC', TCC_BASE_NAME, self._fetch_and_cache_tcc_raster)
-            self._init_raster('CHM', CHM_BASE_NAME, self._fetch_and_cache_chm_raster)
+            self._init_raster('TCC', 'NLCD_TCC', TCC_BASE_NAME,
+                            preprocessing=preprocess_nlcd_band('percent_tree_cover'))
+            self._init_raster('CHM', 'users/potapovpeter/GEDI_V27', CHM_BASE_NAME)
 
         print(f"\n--- Study Area Initialized ---")
         print(f"  > Lower Left: {lower_left}")
         print(f"  > Upper Right: {upper_right}")
         print(f"  > Loaded Rasters: {list(self.rasters.keys())}")
         
-        # Calculate resolution (keep this for compatibility)
+        # Calculate resolution (keep for compatibility)
         if 'ELV' in self.rasters:
             self._calculate_resolution(center)
 
-    def _init_raster(self, raster_key, base_name, fetch_function):
+    def _init_raster(self, raster_key, asset_id, base_name, preprocessing=None):
         """
-        Initialize a single raster: check cache, fetch if needed, load into memory.
+        Initialize a single raster using RasterManager.
         
         Args:
-            raster_key: Key to store in self.rasters dict (e.g., 'ELV', 'IMP')
-            base_name: Base filename for this raster type
-            fetch_function: Function to call if raster needs to be fetched
+            raster_key: Key for self.rasters dict (e.g., 'ELV', 'IMP')
+            asset_id: GEE asset ID
+            base_name: Base filename for caching
+            preprocessing: Optional preprocessing function for RasterManager
         """
-        # Create unique filename and paths
+        # Create unique filename
         unique_filename = self._create_unique_filename(
             self.lower_left, self.upper_right, base_name
         )
-        local_file_path = os.path.join(self.localPath, unique_filename)
-        is_cached = self._check_local_cache(local_file_path)
         
-        # Fetch if not cached
-        if not is_cached:
-            print(f"Fetching {raster_key} raster...")
-            is_cached = fetch_function()
+        print(f"\n{raster_key}: Fetching {unique_filename}...")
+        
+        # Use RasterManager to fetch (with automatic tiling if needed)
+        try:
+            raster_path = self.raster_manager.fetch_raster(
+                asset_id=asset_id,
+                lower_left=self.lower_left,
+                upper_right=self.upper_right,
+                output_filename=unique_filename,
+                preprocessing_func=preprocessing
+            )
             
-        if not is_cached:
-            print(f"❌ FATAL: Could not fetch {raster_key} raster.")
-            return
+            # Load raster into memory
+            print(f"   Loading {raster_key} into memory...")
+            with rasterio.open(raster_path) as src:
+                data = src.read(1)
+                
+                self.rasters[raster_key] = {
+                    'data': data,
+                    'transform': src.transform,
+                    'crs': src.crs,
+                    'bounds': src.bounds,
+                    'shape': data.shape,
+                    'nodata': src.nodata,
+                    'resolution': src.res,
+                    'file_path': raster_path
+                }
             
-        # Load raster into memory
-        print(f"Loading {raster_key} into memory...")
-        with rasterio.open(local_file_path) as src:
-            # Store the data array
-            data = src.read(1)
+            print(f"   ✅ {raster_key} loaded: {data.shape} ({data.dtype})")
             
-            # Store metadata
-            self.rasters[raster_key] = {
-                'data': data,
-                'transform': src.transform,
-                'crs': src.crs,
-                'bounds': src.bounds,
-                'shape': data.shape,
-                'nodata': src.nodata,
-                'resolution': src.res,
-                'file_path': local_file_path
-            }
-            
-        print(f"✅ {raster_key} loaded: {data.shape} ({data.dtype})")
+        except Exception as e:
+            print(f"   ❌ Failed to load {raster_key}: {e}")
 
-    def get_value_at_point(self, lat, lon, raster_key='ELV'):
+    # ============================================================================
+    # SAMPLING METHODS (with interpolation support)
+    # ============================================================================
+    
+    def get_value_at_point(self, lat, lon, raster_key='ELV', interpolate=False):
         """
         Get raster value at a specific geographic point using in-memory array.
         
@@ -126,6 +143,7 @@ class StudyArea:
             lat: Latitude
             lon: Longitude
             raster_key: Which raster to sample ('ELV', 'IMP', 'TCC', 'CHM')
+            interpolate: If True, use bilinear interpolation; if False, use nearest neighbor
             
         Returns:
             float: Raster value at the point, or nodata value if out of bounds
@@ -135,60 +153,87 @@ class StudyArea:
             
         raster = self.rasters[raster_key]
         
-        # Convert geographic coordinates to pixel coordinates
+        # Convert geographic coordinates to pixel coordinates (returns floats)
         row, col = rowcol(raster['transform'], lon, lat)
         
-        # Check bounds
-        if (0 <= row < raster['shape'][0] and 
-            0 <= col < raster['shape'][1]):
-            return float(raster['data'][row, col])
+        if not interpolate:
+            # Nearest neighbor
+            row_int, col_int = int(round(row)), int(round(col))
+            
+            if (0 <= row_int < raster['shape'][0] and 
+                0 <= col_int < raster['shape'][1]):
+                return float(raster['data'][row_int, col_int])
+            else:
+                return raster['nodata'] if raster['nodata'] is not None else np.nan
         else:
-            return raster['nodata'] if raster['nodata'] is not None else np.nan
-
-    def get_values_along_line(self, start_lat, start_lon, end_lat, end_lon, 
-                              num_samples, raster_key='ELV'):
+            # Bilinear interpolation
+            return self._bilinear_interpolate(raster, row, col)
+    
+    def _bilinear_interpolate(self, raster, row, col):
         """
-        Sample raster values along a line between two points using in-memory array.
+        Perform bilinear interpolation on raster data.
         
         Args:
-            start_lat, start_lon: Starting point
-            end_lat, end_lon: Ending point
-            num_samples: Number of samples to take
-            raster_key: Which raster to sample ('ELV', 'IMP', 'TCC', 'CHM')
+            raster: Raster dictionary
+            row: Float row coordinate
+            col: Float column coordinate
             
         Returns:
-            np.ndarray: Array of sampled values
+            float: Interpolated value
         """
-        if raster_key not in self.rasters:
-            raise ValueError(f"Raster '{raster_key}' not loaded")
-            
-        raster = self.rasters[raster_key]
+        data = raster['data']
+        nodata = raster['nodata'] if raster['nodata'] is not None else np.nan
         
-        # Create evenly spaced points along the line
-        lons = np.linspace(start_lon, end_lon, num_samples)
-        lats = np.linspace(start_lat, end_lat, num_samples)
+        # Get four surrounding pixels
+        row_floor = int(np.floor(row))
+        row_ceil = int(np.ceil(row))
+        col_floor = int(np.floor(col))
+        col_ceil = int(np.ceil(col))
         
-        # Convert all points to pixel coordinates at once
-        rows, cols = rowcol(raster['transform'], lons, lats)
+        # Check bounds
+        if (row_floor < 0 or row_ceil >= raster['shape'][0] or
+            col_floor < 0 or col_ceil >= raster['shape'][1]):
+            return nodata
         
-        # Sample the array
-        samples = np.full(num_samples, raster['nodata'] if raster['nodata'] is not None else np.nan)
+        # Get corner values
+        q11 = data[row_floor, col_floor]
+        q12 = data[row_floor, col_ceil]
+        q21 = data[row_ceil, col_floor]
+        q22 = data[row_ceil, col_ceil]
         
-        for i in range(num_samples):
-            row, col = int(rows[i]), int(cols[i])
-            if (0 <= row < raster['shape'][0] and 
-                0 <= col < raster['shape'][1]):
-                samples[i] = raster['data'][row, col]
-                
-        return samples
-
-    def batch_sample_points(self, points, raster_key='ELV'):
+        # Handle nodata
+        if np.isnan(q11) or np.isnan(q12) or np.isnan(q21) or np.isnan(q22):
+            return nodata
+        
+        # If on grid point
+        if row_floor == row_ceil and col_floor == col_ceil:
+            return float(q11)
+        
+        # Interpolation weights
+        dr = row - row_floor
+        dc = col - col_floor
+        
+        # Bilinear interpolation
+        if row_floor == row_ceil:
+            value = q11 * (1 - dc) + q12 * dc
+        elif col_floor == col_ceil:
+            value = q11 * (1 - dr) + q21 * dr
+        else:
+            value = (q11 * (1 - dr) * (1 - dc) +
+                    q12 * (1 - dr) * dc +
+                    q21 * dr * (1 - dc) +
+                    q22 * dr * dc)
+        
+        return float(value)
+    
+    def batch_sample_points(self, points, raster_key='ELV', interpolate=False):
         """
         Sample multiple points at once from a raster (vectorized operation).
         
         Args:
             points: List or array of (lat, lon) tuples
             raster_key: Which raster to sample
+            interpolate: If True, use bilinear interpolation
             
         Returns:
             np.ndarray: Array of sampled values
@@ -198,51 +243,90 @@ class StudyArea:
             
         raster = self.rasters[raster_key]
         
-        # Convert to arrays
         points_array = np.array(points)
         lats = points_array[:, 0]
         lons = points_array[:, 1]
         
-        # Convert all points to pixel coordinates at once (vectorized)
         rows, cols = rowcol(raster['transform'], lons, lats)
         
-        # Sample the array
         n_points = len(points)
         samples = np.full(n_points, raster['nodata'] if raster['nodata'] is not None else np.nan)
         
-        # Vectorized bounds checking and sampling
-        valid_mask = ((rows >= 0) & (rows < raster['shape'][0]) & 
-                      (cols >= 0) & (cols < raster['shape'][1]))
-        
-        valid_rows = rows[valid_mask].astype(int)
-        valid_cols = cols[valid_mask].astype(int)
-        
-        samples[valid_mask] = raster['data'][valid_rows, valid_cols]
+        if not interpolate:
+            # Nearest neighbor
+            rows_int = np.round(rows).astype(int)
+            cols_int = np.round(cols).astype(int)
+            
+            valid_mask = ((rows_int >= 0) & (rows_int < raster['shape'][0]) & 
+                          (cols_int >= 0) & (cols_int < raster['shape'][1]))
+            
+            valid_rows = rows_int[valid_mask]
+            valid_cols = cols_int[valid_mask]
+            
+            samples[valid_mask] = raster['data'][valid_rows, valid_cols]
+        else:
+            # Bilinear interpolation
+            for i in range(n_points):
+                samples[i] = self._bilinear_interpolate(raster, rows[i], cols[i])
         
         return samples
-
+    
+    def get_values_along_line(self, start_lat, start_lon, end_lat, end_lon, 
+                              num_samples, raster_key='ELV', interpolate=False):
+        """
+        Sample raster values along a line between two points.
+        
+        Args:
+            start_lat, start_lon: Starting point
+            end_lat, end_lon: Ending point
+            num_samples: Number of samples to take
+            raster_key: Which raster to sample
+            interpolate: If True, use bilinear interpolation
+            
+        Returns:
+            np.ndarray: Array of sampled values
+        """
+        if raster_key not in self.rasters:
+            raise ValueError(f"Raster '{raster_key}' not loaded")
+            
+        raster = self.rasters[raster_key]
+        
+        lons = np.linspace(start_lon, end_lon, num_samples)
+        lats = np.linspace(start_lat, end_lat, num_samples)
+        
+        rows, cols = rowcol(raster['transform'], lons, lats)
+        
+        samples = np.full(num_samples, raster['nodata'] if raster['nodata'] is not None else np.nan)
+        
+        if not interpolate:
+            # Nearest neighbor
+            rows_int = np.round(rows).astype(int)
+            cols_int = np.round(cols).astype(int)
+            
+            for i in range(num_samples):
+                row, col = rows_int[i], cols_int[i]
+                if (0 <= row < raster['shape'][0] and 
+                    0 <= col < raster['shape'][1]):
+                    samples[i] = raster['data'][row, col]
+        else:
+            # Bilinear interpolation
+            for i in range(num_samples):
+                samples[i] = self._bilinear_interpolate(raster, rows[i], cols[i])
+                
+        return samples
+    
     def batch_line_samples(self, src, receivers, num_samples, raster_key='IMP'):
         """
         FULLY VECTORIZED: Sample lines from one source to many receivers simultaneously.
         
-        This method processes ALL lines at once using numpy broadcasting, providing
-        massive speedup compared to processing each line individually.
-        
         Args:
             src: Source position tuple (lat, lon, z_agl)
-            receivers: List/array of receiver positions [(lat, lon, z_agl), ...]
-            num_samples: Fixed number of samples per line (e.g., 100)
-            raster_key: Which raster to sample (default 'IMP' for impedance)
+            receivers: List/array of receiver positions
+            num_samples: Fixed number of samples per line
+            raster_key: Which raster to sample
             
         Returns:
-            np.ndarray: Array of shape (n_receivers, num_samples) with sampled values
-            
-        Example:
-            >>> # Sample impedance along 10,000 lines with 100 points each
-            >>> src = (35.2271, -80.8431, 50.0)
-            >>> receivers = [(35.23, -80.85, 1.4), (35.24, -80.86, 1.4), ...]
-            >>> samples = study_area.batch_line_samples(src, receivers, 100, 'IMP')
-            >>> samples.shape  # (10000, 100)
+            np.ndarray: Array of shape (n_receivers, num_samples)
         """
         if raster_key not in self.rasters:
             raise ValueError(f"Raster '{raster_key}' not loaded")
@@ -252,45 +336,101 @@ class StudyArea:
         transform = raster['transform']
         nodata = raster['nodata'] if raster['nodata'] is not None else np.nan
         
-        # Convert receivers to array: shape (n_receivers, 3)
         receivers = np.array(receivers)
         n_receivers = len(receivers)
         
-        # Create interpolation parameter: shape (num_samples,)
+        # Create interpolation parameter
         t = np.linspace(0, 1, num_samples)
         
-        # Broadcast to create ALL interpolated points at once
-        # Result shape: (n_receivers, num_samples)
-        # For each receiver, interpolate from src to that receiver
+        # Broadcast to create ALL interpolated points
         lons = src[1] + (receivers[:, 1:2] - src[1]) * t[np.newaxis, :]
         lats = src[0] + (receivers[:, 0:1] - src[0]) * t[np.newaxis, :]
         
-        # Flatten for coordinate conversion: (n_receivers * num_samples,)
+        # Flatten for coordinate conversion
         lons_flat = lons.ravel()
         lats_flat = lats.ravel()
         
-        # Convert ALL geographic coordinates to pixel coordinates at once
+        # Convert ALL coordinates at once
         rows, cols = rowcol(transform, lons_flat, lats_flat)
         
         # Vectorized bounds checking
         valid_mask = ((rows >= 0) & (rows < data.shape[0]) & 
                       (cols >= 0) & (cols < data.shape[1]))
         
-        # Initialize output with nodata
+        # Initialize with nodata
         samples_flat = np.full(len(rows), nodata, dtype=np.float64)
         
-        # Sample all valid points at once
+        # Sample all valid points
         valid_rows = rows[valid_mask].astype(int)
         valid_cols = cols[valid_mask].astype(int)
         samples_flat[valid_mask] = data[valid_rows, valid_cols]
         
-        # Reshape back to (n_receivers, num_samples)
-        samples = samples_flat.reshape(n_receivers, num_samples)
+        # Reshape to (n_receivers, num_samples)
+        return samples_flat.reshape(n_receivers, num_samples)
+    
+    # ============================================================================
+    # LEGACY COMPATIBILITY PROPERTIES
+    # ============================================================================
+    
+    @property
+    def ELV(self):
+        """Legacy property for backward compatibility."""
+        class RasterioCompat:
+            def __init__(self, raster_dict):
+                self._raster = raster_dict
+                self.crs = raster_dict['crs']
+                self.bounds = raster_dict['bounds']
+                self.transform = raster_dict['transform']
+                self.res = raster_dict['resolution']
+                    
+            def sample(self, points):
+                for lon, lat in points:
+                    row, col = rowcol(self._raster['transform'], lon, lat)
+                    if (0 <= row < self._raster['shape'][0] and 
+                        0 <= col < self._raster['shape'][1]):
+                        yield np.array([self._raster['data'][int(row), int(col)]])
+                    else:
+                        nodata = self._raster['nodata'] if self._raster['nodata'] is not None else np.nan
+                        yield np.array([nodata])
         
-        return samples
+        if 'ELV' in self.rasters:
+            compat = RasterioCompat(self.rasters['ELV'])
+            if hasattr(self, 'resolution'):
+                compat.resolution = self.resolution
+            return compat
+        return None
 
+    @property
+    def IMP(self):
+        """Legacy property for backward compatibility."""
+        class RasterioCompat:
+            def __init__(self, raster_dict):
+                self._raster = raster_dict
+                self.crs = raster_dict['crs']
+                self.bounds = raster_dict['bounds']
+                self.transform = raster_dict['transform']
+                self.res = raster_dict['resolution']
+                    
+            def sample(self, points):
+                for lon, lat in points:
+                    row, col = rowcol(self._raster['transform'], lon, lat)
+                    if (0 <= row < self._raster['shape'][0] and 
+                        0 <= col < self._raster['shape'][1]):
+                        yield np.array([self._raster['data'][int(row), int(col)]])
+                    else:
+                        nodata = self._raster['nodata'] if self._raster['nodata'] is not None else np.nan
+                        yield np.array([nodata])
+        
+        if 'IMP' in self.rasters:
+            return RasterioCompat(self.rasters['IMP'])
+        return None
+    
+    # ============================================================================
+    # HELPER METHODS
+    # ============================================================================
+    
     def _calculate_resolution(self, center):
-        """Calculate raster resolution in meters (for backward compatibility)."""
+        """Calculate raster resolution in meters."""
         raster = self.rasters.get('ELV')
         if not raster:
             return
@@ -310,494 +450,57 @@ class StudyArea:
         
         self.resolution = min(res_1, res_2)
         print(f"✅ Resolution: {self.resolution:.2f} meters")
-
-    # ============================================================================
-    # LEGACY COMPATIBILITY METHODS
-    # ============================================================================
-    
-    @property
-    def ELV(self):
-        """Legacy property for backward compatibility."""
-        class RasterioCompat:
-            """Mimics rasterio object interface for legacy code."""
-            def __init__(self, raster_dict):
-                self._raster = raster_dict
-                self.crs = raster_dict['crs']
-                self.bounds = raster_dict['bounds']
-                self.transform = raster_dict['transform']
-                self.res = raster_dict['resolution']
-                if hasattr(self, 'resolution'):
-                    pass  # Already set by _calculate_resolution
-                    
-            def sample(self, points):
-                """Legacy sample method - returns generator like rasterio."""
-                for lon, lat in points:
-                    row, col = rowcol(self._raster['transform'], lon, lat)
-                    if (0 <= row < self._raster['shape'][0] and 
-                        0 <= col < self._raster['shape'][1]):
-                        yield np.array([self._raster['data'][int(row), int(col)]])
-                    else:
-                        nodata = self._raster['nodata'] if self._raster['nodata'] is not None else np.nan
-                        yield np.array([nodata])
-        
-        if 'ELV' in self.rasters:
-            compat = RasterioCompat(self.rasters['ELV'])
-            # Copy resolution if it was calculated
-            if hasattr(self, 'resolution'):
-                compat.resolution = self.resolution
-            return compat
-        return None
-
-    @property
-    def IMP(self):
-        """Legacy property for backward compatibility."""
-        class RasterioCompat:
-            def __init__(self, raster_dict):
-                self._raster = raster_dict
-                self.crs = raster_dict['crs']
-                self.bounds = raster_dict['bounds']
-                self.transform = raster_dict['transform']
-                self.res = raster_dict['resolution']
-                    
-            def sample(self, points):
-                """Legacy sample method."""
-                for lon, lat in points:
-                    row, col = rowcol(self._raster['transform'], lon, lat)
-                    if (0 <= row < self._raster['shape'][0] and 
-                        0 <= col < self._raster['shape'][1]):
-                        yield np.array([self._raster['data'][int(row), int(col)]])
-                    else:
-                        nodata = self._raster['nodata'] if self._raster['nodata'] is not None else np.nan
-                        yield np.array([nodata])
-        
-        if 'IMP' in self.rasters:
-            return RasterioCompat(self.rasters['IMP'])
-        return None
-
-    @property
-    def TCC(self):
-        """Legacy property for backward compatibility."""
-        class RasterioCompat:
-            def __init__(self, raster_dict):
-                self._raster = raster_dict
-                self.crs = raster_dict['crs']
-                    
-            def sample(self, points):
-                """Legacy sample method."""
-                for lon, lat in points:
-                    row, col = rowcol(self._raster['transform'], lon, lat)
-                    if (0 <= row < self._raster['shape'][0] and 
-                        0 <= col < self._raster['shape'][1]):
-                        yield np.array([self._raster['data'][int(row), int(col)]])
-                    else:
-                        nodata = self._raster['nodata'] if self._raster['nodata'] is not None else np.nan
-                        yield np.array([nodata])
-        
-        if 'TCC' in self.rasters:
-            return RasterioCompat(self.rasters['TCC'])
-        return None
-
-    def lineSamples(self, start, end, raster, num_samples):
-        """
-        Legacy method for backward compatibility.
-        Now uses in-memory arrays instead of disk I/O.
-        """
-        # Determine which raster is being requested
-        raster_key = None
-        if raster is self.ELV:
-            raster_key = 'ELV'
-        elif raster is self.IMP:
-            raster_key = 'IMP'
-        elif raster is self.TCC:
-            raster_key = 'TCC'
-        else:
-            print("❌ ERROR: Unknown raster type")
-            return []
-            
-        # Use new fast method
-        samples = self.get_values_along_line(
-            start[0], start[1], end[0], end[1], 
-            num_samples, raster_key
-        )
-        
-        return samples.tolist()
-
-    # ============================================================================
-    # ALL ORIGINAL METHODS BELOW (unchanged)
-    # ============================================================================
     
     @staticmethod
     def _load_nlcd_impedance_map():
-        """
-        Loads the NLCD impedance mapping from a CSV file in the helper_files subdirectory.
-        
-        Returns:
-            dict: Dictionary mapping NLCD codes (int) to impedance factors (float)
-        """
-
+        """Load NLCD impedance mapping from CSV file."""
         import csv
-        import os
         from pathlib import Path
-
-        # Get the directory where this script is located
-
-        script_dir = Path.cwd() 
         
-        # Build path to the CSV file in helper_files subdirectory (OS-independent)
+        script_dir = Path.cwd()
         csv_path = os.path.join(script_dir, 'helper_files', 'NLCD_Surface_Classifications.csv')
         
         impedance_map = {}
         
-        # Try different encodings (common for CSV files from different sources)
         encodings_to_try = ['utf-8-sig', 'utf-8', 'latin-1', 'cp1252', 'iso-8859-1']
         
         csv_data = None
-        used_encoding = None
-        
         for encoding in encodings_to_try:
             try:
                 with open(csv_path, 'r', encoding=encoding) as csvfile:
                     csv_data = csvfile.read()
-                    used_encoding = encoding
                     break
             except (UnicodeDecodeError, UnicodeError):
                 continue
         
         if csv_data is None:
-            raise ValueError(f"Could not decode CSV file with any common encoding. Tried: {encodings_to_try}")
+            raise ValueError(f"Could not decode CSV file")
         
-        print(f"📄 CSV file encoding: {used_encoding}")
+        from io import StringIO
+        reader = csv.DictReader(StringIO(csv_data))
+        reader.fieldnames = [field.strip() if field else field for field in reader.fieldnames]
         
-        try:
-            # Parse the CSV data
-            from io import StringIO
-            reader = csv.DictReader(StringIO(csv_data))
+        for row in reader:
+            nlcd_code_str = row['NLCD Classification'].strip().replace('\xa0', '').replace('\u00a0', '')
+            impedance_str = row['ISO 9613 designation'].strip().replace('\xa0', '').replace('\u00a0', '')
             
-          # Strip whitespace from column headers to handle files with leading/trailing spaces
-            reader.fieldnames = [field.strip() if field else field for field in reader.fieldnames]
-
-            for row in reader:
-                # Extract NLCD code and impedance factor
-                # Strip whitespace and non-breaking spaces
-                nlcd_code_str = row['NLCD Classification'].strip().replace('\xa0', '').replace('\u00a0', '')
-                impedance_str = row['ISO 9613 designation'].strip().replace('\xa0', '').replace('\u00a0', '')
-                
-                # Convert to appropriate types
-                nlcd_code = int(nlcd_code_str)
-                impedance_factor = float(impedance_str)
-                
-                impedance_map[nlcd_code] = impedance_factor
+            nlcd_code = int(nlcd_code_str)
+            impedance_factor = float(impedance_str)
             
-            print(f"✅ Loaded NLCD impedance map from: {csv_path}")
-            print(f"   Total classifications loaded: {len(impedance_map)}")
-            
-        except FileNotFoundError:
-            print(f"❌ ERROR: NLCD classification file not found at: {csv_path}")
-            print(f"   Please ensure 'NLCD_Surface_Classifications.csv' exists in the 'helper_files' subdirectory.")
-            raise
-        except KeyError as e:
-            print(f"❌ ERROR: Expected column not found in CSV: {e}")
-            print(f"   Make sure CSV has columns: 'NLCD Classification' and 'ISO 9613 designation'")
-            raise
-        except Exception as e:
-            print(f"❌ ERROR: Failed to load NLCD impedance map: {e}")
-            raise
+            impedance_map[nlcd_code] = impedance_factor
         
+        print(f"✅ Loaded {len(impedance_map)} NLCD impedance mappings")
         return impedance_map
-
+    
     def _create_unique_filename(self, lower_left, upper_right, base_name):
-        """Creates a unique filename based on bounding box coordinates."""
+        """Create unique filename based on bounding box."""
         ll_str = f"{lower_left[0]:.{COORDINATE_PRECISION}f}_{lower_left[1]:.{COORDINATE_PRECISION}f}"
         ur_str = f"{upper_right[0]:.{COORDINATE_PRECISION}f}_{upper_right[1]:.{COORDINATE_PRECISION}f}"
         return f"{base_name}{FILENAME_SEPARATOR}{ll_str}{FILENAME_SEPARATOR}{ur_str}{FILE_EXTENSION}"
-
-    def _check_local_cache(self, local_file_path):
-        """Checks if the file exists locally."""
-        exists = os.path.exists(local_file_path)
-        if exists:
-            print(f"✅ Cache HIT: {os.path.basename(local_file_path)}")
-        else:
-            print(f"⏳ Cache MISS: {os.path.basename(local_file_path)}")
-        return exists
-
-    def _get_gee_bounds(self):
-        """Creates a GEE geometry from the bounding box."""
-        return ee.Geometry.Rectangle([
-            self.lower_left[0], self.lower_left[1],
-            self.upper_right[0], self.upper_right[1]
-        ])
-
-    def _fetch_and_cache_elv_raster(self):
-        """Fetches elevation raster from GEE."""
-        ee.Authenticate()
-        ee.Initialize()
-        
-        self.gee_bounds = self._get_gee_bounds()
-        dem = ee.Image(DEM_ASSET_ID_30m)
-        clipped_dem = dem.clip(self.gee_bounds)
-        
-        min_lon = min(self.lower_left[0], self.upper_right[0])
-        min_lat = min(self.lower_left[1], self.upper_right[1])
-        max_lon = max(self.lower_left[0], self.upper_right[0])
-        max_lat = max(self.lower_left[1], self.upper_right[1])
-        export_region = [min_lon, min_lat, max_lon, max_lat]
-        
-        unique_filename = self._create_unique_filename(
-            self.lower_left, self.upper_right, ELV_BASE_NAME
-        )
-        
-        task = ee.batch.Export.image.toCloudStorage(
-            image=clipped_dem,
-            description=unique_filename,
-            bucket=self.bucket_name,
-            fileNamePrefix=unique_filename.replace('.tif', ''),
-            scale=OUTPUT_RESOLUTION_METERS,
-            region=export_region,
-            crs='EPSG:4326',
-            fileFormat='GeoTIFF')
-        
-        task.start()
-        
-        icount = 1
-        while task.active():
-            time.sleep(10)
-            print(f"GEE DEM Task is {task.status()['state']}... waiting {icount*10} seconds.")
-            icount += 1
-
-        self._find_download_and_delete_file(unique_filename)
-        
-        local_file_path = os.path.join(self.localPath, unique_filename)
-        return self._check_local_cache(local_file_path)
-
-    def _fetch_and_cache_imp_raster(self):
-        """Fetches and processes impedance raster from NLCD data."""
-        ee.Authenticate()
-        ee.Initialize()
-        
-        self.gee_bounds = self._get_gee_bounds()
-        
-        # Load impedance mapping
-        impedance_map = self._load_nlcd_impedance_map()
-        
-        # Load NLCD data
-        nlcd = ee.ImageCollection('USGS/NLCD_RELEASES/2021_REL/NLCD') \
-            .filter(ee.Filter.eq('system:index', '2021')) \
-            .first() \
-            .select('landcover')
-        
-        clipped_nlcd = nlcd.clip(self.gee_bounds)
-        
-        # Create impedance image through remapping
-        from_values = list(impedance_map.keys())
-        to_values = list(impedance_map.values())
-        
-        impedance_image = clipped_nlcd.remap(
-            from_values,
-            to_values,
-            defaultValue=0.5
-        ).rename('impedance')
-        
-        # Export
-        min_lon = min(self.lower_left[0], self.upper_right[0])
-        min_lat = min(self.lower_left[1], self.upper_right[1])
-        max_lon = max(self.lower_left[0], self.upper_right[0])
-        max_lat = max(self.lower_left[1], self.upper_right[1])
-        export_region = [min_lon, min_lat, max_lon, max_lat]
-        
-        unique_filename = self._create_unique_filename(
-            self.lower_left, self.upper_right, IMP_BASE_NAME
-        )
-        
-        task = ee.batch.Export.image.toCloudStorage(
-            image=impedance_image,
-            description=unique_filename,
-            bucket=self.bucket_name,
-            fileNamePrefix=unique_filename.replace('.tif', ''),
-            scale=OUTPUT_RESOLUTION_METERS,
-            region=export_region,
-            crs='EPSG:4326',
-            fileFormat='GeoTIFF')
-        
-        task.start()
-        
-        icount = 1
-        while task.active():
-            time.sleep(10)
-            print(f"GEE Impedance Task is {task.status()['state']}... waiting {icount*10} seconds.")
-            icount += 1
-
-        self._find_download_and_delete_file(unique_filename)
-        
-        local_file_path = os.path.join(self.localPath, unique_filename)
-        return self._check_local_cache(local_file_path)
-
-    def _fetch_and_cache_tcc_raster(self):
-        """Fetches Tree Canopy Cover raster from GEE."""
-        ee.Authenticate()
-        ee.Initialize()
-        
-        self.gee_bounds = self._get_gee_bounds()
-        
-        print("Loading NLCD Tree Canopy Cover...")
-        tcc = ee.ImageCollection('USGS/NLCD_RELEASES/2021_REL/NLCD') \
-            .filter(ee.Filter.eq('system:index', '2021')) \
-            .first() \
-            .select('percent_tree_cover')
-        
-        clipped_tcc = tcc.clip(self.gee_bounds)
-        
-        min_lon = min(self.lower_left[0], self.upper_right[0])
-        min_lat = min(self.lower_left[1], self.upper_right[1])
-        max_lon = max(self.lower_left[0], self.upper_right[0])
-        max_lat = max(self.lower_left[1], self.upper_right[1])
-        export_region = [min_lon, min_lat, max_lon, max_lat]
-        
-        unique_filename = self._create_unique_filename(
-            self.lower_left, self.upper_right, TCC_BASE_NAME
-        )
-        
-        task = ee.batch.Export.image.toCloudStorage(
-            image=clipped_tcc,
-            description=unique_filename,
-            bucket=self.bucket_name,
-            fileNamePrefix=unique_filename.replace('.tif', ''),
-            scale=30,
-            region=export_region,
-            crs='EPSG:4326',
-            fileFormat='GeoTIFF')
-        
-        task.start()
-        
-        icount = 1
-        while task.active():
-            time.sleep(10)
-            print(f"GEE Tree Canopy Cover Task is {task.status()['state']}... waiting {icount*10} seconds.")
-            icount += 1
-
-        self._find_download_and_delete_file(unique_filename)
-        
-        local_file_path = os.path.join(self.localPath, unique_filename)
-        return self._check_local_cache(local_file_path)
-
-    def _fetch_and_cache_chm_raster(self):
-        """Fetches a Global or CONUS Canopy Height Model (CHM) raster from GEE."""
-        ee.Authenticate()
-        ee.Initialize()
-        
-        self.gee_bounds = self._get_gee_bounds()
-        
-        print("Loading Global Canopy Height Model...")
-        chm_image = ee.ImageCollection('users/potapovpeter/GEDI_V27').mosaic()
-        
-        clipped_chm = chm_image.clip(self.gee_bounds)
-        
-        min_lon = min(self.lower_left[0], self.upper_right[0])
-        min_lat = min(self.lower_left[1], self.upper_right[1])
-        max_lon = max(self.lower_left[0], self.upper_right[0])
-        max_lat = max(self.lower_left[1], self.upper_right[1])
-        export_region = [min_lon, min_lat, max_lon, max_lat]
-        
-        unique_filename = self._create_unique_filename(
-            self.lower_left, self.upper_right, CHM_BASE_NAME
-        )
-        
-        task = ee.batch.Export.image.toCloudStorage(
-            image=clipped_chm,
-            description=unique_filename,
-            bucket=self.bucket_name,
-            fileNamePrefix=unique_filename.replace('.tif', ''),
-            scale=30,
-            region=export_region,
-            crs='EPSG:4326',
-            fileFormat='GeoTIFF')
-        
-        task.start()
-        
-        icount = 1
-        while task.active():
-            time.sleep(10)
-            print(f"GEE Canopy Height Model Task is {task.status()['state']}... waiting {icount*10} seconds.")
-            icount += 1
-
-        self._find_download_and_delete_file(unique_filename)
-        
-        local_file_path = os.path.join(self.localPath, unique_filename)
-        return self._check_local_cache(local_file_path)
-
-    def _find_download_and_delete_file(self, filename):
-        """
-        Finds a GEE-exported file by exact name in the GCS bucket, 
-        downloads it locally, and deletes the GCS object.
-        """
-        print("\n--- Starting File Transfer Process ---")
-
-        BLOB_NAME = filename
-        local_full_path = os.path.join(self.localPath, BLOB_NAME)
-
-        try:
-            storage_client = storage.Client()
-            bucket = storage_client.bucket(self.bucket_name)
-            blob = bucket.blob(BLOB_NAME)
-        except Exception as e:
-            print(f"❌ Error initializing GCS client or accessing bucket: {e}")
-            return False
     
-        if not blob.exists():
-            print(f"❌ Error: File '{BLOB_NAME}' not found in bucket '{self.bucket_name}'.")
-            return False
-
-        print(f"✅ GCS object found: '{BLOB_NAME}' in bucket '{self.bucket_name}'.")
-
-        local_full_path = os.path.join(self.localPath, BLOB_NAME)
-        try:
-            os.makedirs(self.localPath, exist_ok=True)
-            blob.download_to_filename(local_full_path)
-            time.sleep(0.5)
-
-            MAX_WAIT_SECONDS = 10
-            wait_start = time.time()
-            
-            while not os.path.exists(local_full_path):
-                if time.time() - wait_start > MAX_WAIT_SECONDS:
-                    raise TimeoutError("Local file did not appear after download.")
-                time.sleep(1)
-
-            print(f"✅ Download successful! File saved to: {local_full_path}")
-            
-            try:
-                with rasterio.open(local_full_path) as verify:
-                    data = verify.read(1)
-                    print(f"📊 File verification:")
-                    print(f"   Shape: {data.shape}")
-                    print(f"   Dtype: {data.dtype}")
-                    print(f"   Min/Max: {data.min()}/{data.max()}")
-                    print(f"   Non-zero count: {np.count_nonzero(data)}")
-                    print(f"   NaN count: {np.isnan(data).sum()}")
-                    
-                    if data.max() == 0 and data.min() == 0:
-                        print(f"⚠️  WARNING: Downloaded file contains all zeros!")
-                    elif np.all(np.isnan(data)):
-                        print(f"⚠️  WARNING: Downloaded file contains all NaN!")
-            except Exception as e:
-                print(f"❌ Error verifying downloaded file: {e}")
-
-        except Exception as e:
-            print(f"❌ Error during download to '{local_full_path}': {e}")
-            return False
-
-        try:
-            blob.delete()
-            print(f"🗑️ GCS object deleted successfully: gs://{self.bucket_name}/{BLOB_NAME}")
-            return True
-        except Exception as e:
-            print(f"❌ Error deleting GCS object: {e}")
-            return False
-
     def _get_platform_safe_path(self):
-        """Returns a cross-platform path for local file storage."""
+        """Return cross-platform path for local file storage."""
         from pathlib import Path
-        
         base_path = Path.cwd() / "tiffFiles"
         base_path.mkdir(parents=True, exist_ok=True)
-        
         return str(base_path)

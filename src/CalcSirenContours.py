@@ -6,10 +6,10 @@ import ScreeningAtten
 import AtmoAtten
 import csv
 from typing import List
-from SirenClass import Siren # Assumed model class
+from SirenClass import Siren, AnalysisPoint, AcousticResult
 from geopy.distance import geodesic
 from geopy.point import Point
-from StudyArea_class import StudyArea
+from StudyArea_class_orignal import StudyArea
 from weightings import (AWeight, CWeight)
 from ContourLogic import generate_siren_contours as contourOut
 from PyQt6.QtCore import QObject, pyqtSignal
@@ -21,6 +21,230 @@ ref_dist = 100/3.2808  #Refernce distance is 100 feet
 class CalculationCancelledException(Exception):
     """Exception raised when user cancels the calculation."""
     pass
+
+
+def create_test_point(siren: Siren, study_area, ref_dist_meters: float) -> AnalysisPoint:
+    """
+    Creates a test point at the reference distance (100 feet) from the siren,
+    placed at the same MSL (Mean Sea Level) height as the siren.
+    
+    The test point is placed due east of the siren for simplicity, but the direction
+    doesn't matter since we're only validating source levels.
+    
+    Args:
+        siren: The Siren object
+        study_area: StudyArea object with elevation data
+        ref_dist_meters: Reference distance in meters (typically 100 feet = 30.48m)
+    
+    Returns:
+        AnalysisPoint: (lat, lon, Z_AGL) where Z_AGL is adjusted to maintain
+                       the same MSL height as the siren
+    """
+    # Create point at reference distance due east (90 degrees bearing)
+    siren_point = Point(siren.lat, siren.lng)
+    test_location = geodesic(meters=ref_dist_meters).destination(siren_point, 90)
+    
+    # Get ground elevation at test point
+    test_ground_elev_m = study_area.get_value_at_point(test_location.latitude, test_location.longitude, 'ELV')
+    
+    # Get ground elevation at siren location
+    siren_ground_elev_m = study_area.get_value_at_point(siren.lat, siren.lng, 'ELV')
+    
+    # Calculate siren's MSL height
+    siren_msl = siren_ground_elev_m + siren.height_m
+    
+    # Calculate required Z_AGL at test point to match siren's MSL
+    test_z_agl = siren_msl - test_ground_elev_m
+    
+    print(f"  Test point created at {ref_dist_meters:.1f}m:")
+    print(f"    Siren MSL: {siren_msl:.1f}m (ground: {siren_ground_elev_m:.1f}m + height: {siren.height_m:.1f}m)")
+    print(f"    Test point MSL: {siren_msl:.1f}m (ground: {test_ground_elev_m:.1f}m + AGL: {test_z_agl:.1f}m)")
+    
+    return (test_location.latitude, test_location.longitude, test_z_agl)
+
+
+def calculate_single_point(
+    siren: Siren,
+    receiver_point: AnalysisPoint,
+    study_area,
+    Aatm_per_meter: np.ndarray,
+    src_hgt: float,
+    C0: float,
+    ref_dist: float = 100/3.2808
+) -> AcousticResult:
+    """
+    Calculates acoustic levels (dBA, dBC) for a single receiver point WITHOUT pre-computed data.
+    
+    This function is designed for standalone points like the test point, where we don't have
+    pre-computed arrays. For grid calculations, the inline loop is more efficient.
+    
+    Args:
+        siren: The Siren object with source levels
+        receiver_point: (lat, lon, Z_AGL) of the receiver
+        study_area: StudyArea object for terrain/impedance data
+        Aatm_per_meter: Atmospheric attenuation per meter for each frequency band
+        src_hgt: Source height in meters
+        C0: Meteorological factor
+        ref_dist: Reference distance for divergence calculation (default 100 feet in meters)
+    
+    Returns:
+        AcousticResult: Tuple of (dBA, dBC)
+    """
+    rec_lat, rec_lon, rec_hgt = receiver_point
+    
+    # Calculate 2D horizontal distance
+    siren_point = Point(siren.lat, siren.lng)
+    receiver_geopy = Point(rec_lat, rec_lon)
+    dp = geodesic(siren_point, receiver_geopy).meters
+    
+    # Calculate 3D distance
+    rec_ground_elev = study_area.get_value_at_point(rec_lat, rec_lon, 'ELV')
+    siren_ground_elev = study_area.get_value_at_point(siren.lat, siren.lng, 'ELV')
+    
+    src_msl = siren_ground_elev + src_hgt
+    rec_msl = rec_ground_elev + rec_hgt
+    
+    vertical_diff = src_msl - rec_msl
+    distance_3d = np.sqrt(dp**2 + vertical_diff**2)
+    
+    # Divergence attenuation
+    Adiv = 20 * np.log10(distance_3d / ref_dist)
+    
+    # Get line samples for this point
+    num_samples = siren.NUM_SAMPLES
+    distance_samples = np.linspace(0, dp, num_samples)
+    
+    # Sample impedance along the path using get_values_along_line
+    impedance_samples = study_area.get_values_along_line(
+        siren.lat, siren.lng,
+        rec_lat, rec_lon,
+        num_samples,
+        raster_key='IMP'
+    )
+    
+    # Sample elevation along the path
+    elevation_samples = study_area.get_values_along_line(
+        siren.lat, siren.lng,
+        rec_lat, rec_lon,
+        num_samples,
+        raster_key='ELV'
+    )
+    
+    # Ground attenuation
+    Agr = np.array(GroundAtten.calcGndAtten(
+        src_hgt, rec_hgt, siren.source_levels[0, :], 
+        distance_samples, impedance_samples
+    ))
+    
+    Agr = np.maximum(0, Agr)
+
+    # Screening attenuation (terrain barriers)
+    Dz = np.array(ScreeningAtten.calcScreen(
+        src_hgt, rec_hgt,
+        distance_samples, elevation_samples,
+        siren.source_levels[0, :]
+    ))
+    
+    # Barrier attenuation
+    Abar = np.maximum(0, Dz - Agr)
+    
+    # Miscellaneous attenuation (currently unused)
+    Amisc = np.array([0] * len(siren.source_levels[0, :]))
+    
+    # Atmospheric attenuation
+    Aatm = np.array(Aatm_per_meter) * distance_3d
+    
+    # Total attenuation
+    A = Adiv + Aatm + Agr + Abar + Amisc
+    
+    # Received level at each frequency
+    received_level = siren.source_levels[1, :] - np.array(A)
+    
+    # Meteorological correction
+    if dp <= (10 * (src_hgt + rec_hgt)):
+        Cmet = 0
+    else:
+        Cmet = C0 * (1 - 10 * (src_hgt + rec_hgt) / dp)
+    
+    # Apply frequency weightings
+    dBA = AWeight(received_level, siren.source_levels[0, :]) - Cmet
+    dBC = CWeight(received_level, siren.source_levels[0, :]) - Cmet
+    
+    return (dBA, dBC)
+
+
+def calculate_grid_point(
+    siren: Siren,
+    point_idx: int,
+    Adiv: np.ndarray,
+    Aatm_per_meter: np.ndarray,
+    src_hgt: float,
+    C0: float
+) -> AcousticResult:
+    """
+    Calculates acoustic levels (dBA, dBC) for a grid point using pre-computed arrays.
+    
+    This is an optimized version that works with pre-computed distance arrays,
+    line samples, etc. from the siren object.
+    
+    Args:
+        siren: The Siren object with pre-computed data
+        point_idx: Index into the analysis_points array
+        Adiv: Pre-computed divergence attenuation array for all points
+        Aatm_per_meter: Atmospheric attenuation per meter for each frequency band
+        src_hgt: Source height in meters
+        C0: Meteorological factor
+    
+    Returns:
+        AcousticResult: Tuple of (dBA, dBC)
+    """
+    rec = siren.analysis_points[point_idx]
+    rec_hgt = rec[2]
+    dp = siren.horizontal_distances[point_idx]
+    
+    # Ground attenuation
+    Agr = np.array(GroundAtten.calcGndAtten(
+        src_hgt, rec_hgt, siren.source_levels[0, :], 
+        siren.distance_samples[point_idx, :], 
+        siren.impedance_line_samples[point_idx, :]
+    ))
+    
+    Agr =  np.maximum(0, Agr)
+
+    # Screening attenuation
+    Dz = np.array(ScreeningAtten.calcScreen(
+        src_hgt, rec_hgt,
+        siren.distance_samples[point_idx, :],
+        siren.elevation_line_samples[point_idx, :],
+        siren.source_levels[0, :]
+    ))
+    
+    # Barrier attenuation
+    Abar = np.maximum(0, Dz - Agr)
+    
+    # Miscellaneous attenuation
+    Amisc = np.array([0] * len(siren.source_levels[0, :]))
+    
+    # Atmospheric attenuation
+    Aatm = np.array(Aatm_per_meter) * siren.distances_3d[point_idx]
+    
+    # Total attenuation
+    A = Adiv[point_idx] + Aatm + Agr + Abar + Amisc
+    
+    # Received level at each frequency
+    received_level = siren.source_levels[1, :] - np.array(A)
+    
+    # Meteorological correction
+    if dp <= (10 * (src_hgt + rec_hgt)):
+        Cmet = 0
+    else:
+        Cmet = C0 * (1 - 10 * (src_hgt + rec_hgt) / dp)
+    
+    # Apply frequency weightings
+    dBA = AWeight(received_level, siren.source_levels[0, :]) - Cmet
+    dBC = CWeight(received_level, siren.source_levels[0, :]) - Cmet
+    
+    return (dBA, dBC)
 
 
 class ProgressSignals(QObject):
@@ -94,6 +318,8 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
             # Clear previous acoustic results to prepare for new data
             siren.acoustic_results = None 
             siren.analysis_points = None
+            siren.test_point = None
+            siren.test_result = None
 
             src = [siren.lat, siren.lng, siren.height_ft * FEET_TO_METERS]
             src_hgt = siren.height_ft * FEET_TO_METERS
@@ -120,6 +346,29 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
                 atm_press, temp_c, relhum, siren.source_levels[0, :]
             ))       
 
+            # ===== TEST POINT CALCULATION (for source level validation) =====
+            if progress_signals:
+                progress_signals.status_update.emit(
+                    f"Calculating test point for {siren.name}..."
+                )
+            
+            # Create test point at 100 feet, maintaining same MSL height as siren
+            siren.test_point = create_test_point(siren, study_area, ref_dist)
+            
+            # Calculate acoustic levels at test point
+            siren.test_result = calculate_single_point(
+                siren=siren,
+                receiver_point=siren.test_point,
+                study_area=study_area,
+                Aatm_per_meter=Aatm_per_meter,
+                src_hgt=src_hgt,
+                C0=C0,
+                ref_dist=ref_dist
+            )
+            
+            print(f"  Test point result: {siren.test_result[0]:.1f} dBA, {siren.test_result[1]:.1f} dBC")
+            # ===== END TEST POINT CALCULATION =====
+
             # Perform elevation and propagation calculations
             if siren.analysis_points:
                 total_points = len(siren.analysis_points)
@@ -141,44 +390,16 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
                                 siren_counter, total_sirens, point_idx, total_points
                             )
 
-                    # Receiver height
-                    rec_hgt = rec[2]
-
-                    # Horizontal distance
-                    dp = siren.horizontal_distances[point_idx]
-                    # Compute the ground attenuation (always >=0)
-                    Agr = np.array(GroundAtten.calcGndAtten(
-                        src_hgt, rec_hgt , siren.source_levels[0, :], siren.distance_samples[point_idx,:], siren.impedance_line_samples[point_idx,:]
-                    ))
-
-                    # Compute the insertion loss
-                    Dz = np.array(ScreeningAtten.calcScreen(
-                        src_hgt,
-                        rec_hgt,
-                        siren.distances_3d[point_idx],
-                        siren.distance_samples[point_idx,:],
-                        siren.elevation_line_samples[point_idx,:],
-                        siren.source_levels[0, :]
-                    ))
-                    
-                    # Now compute the barrier attenuation
-                    Abar = np.maximum(0, Dz - np.maximum(0, Agr))
-
-                    Amisc = np.array([0] * len(siren.source_levels[0, :]))
-                    Aatm = np.array(Aatm_per_meter) * siren.distances_3d[point_idx]
-
-                    A = Adiv[point_idx] + Aatm + Agr + Abar + Amisc
-                    received_level = siren.source_levels[1, :] - np.array(A)
-
-                    # Calculate Cmet
-                    if dp <= (10 * (src_hgt + rec_hgt)):
-                        Cmet = 0
-                    else:
-                        Cmet = C0 * (1 - 10 * (src_hgt + rec_hgt) / dp)
-
-                    dBA = AWeight(received_level, siren.source_levels[0, :]) - Cmet
-                    dBC = CWeight(received_level, siren.source_levels[0, :]) - Cmet
-                    siren.acoustic_results.append((dBA, dBC))
+                    # Calculate acoustic levels for this grid point
+                    result = calculate_grid_point(
+                        siren=siren,
+                        point_idx=point_idx,
+                        Adiv=Adiv,
+                        Aatm_per_meter=Aatm_per_meter,
+                        src_hgt=src_hgt,
+                        C0=C0
+                    )
+                    siren.acoustic_results.append(result)
 
                 # Final progress update for this siren (100% complete)
                 if progress_signals:
@@ -210,6 +431,8 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
         for siren in siren_list:
             siren.acoustic_results = None
             siren.analysis_points = None
+            siren.test_point = None
+            siren.test_result = None
         
         if progress_signals:
             progress_signals.calculation_complete.emit(False, "Calculation cancelled by user")

@@ -1,4 +1,4 @@
-import StudyArea_class as StudyArea
+import StudyArea_class_orignal as StudyArea
 import FoliageArea_class as Foliage
 import matplotlib.pyplot as plt
 import numpy as np

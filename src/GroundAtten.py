@@ -97,8 +97,9 @@ def calcGndAtten(src_hgt, rec_hgt, src_freq, dist, flow):
         AttenMid = eval(Am[idx])
         AgrPrime = AttenSrc + AttenRec + AttenMid
         
-        Agr_final = (-10*math.log10(1+(10**(-AgrPrime/10)-1)*Kgeo))
-        Agr_dict[band] = max(0, Agr_final)
+#        Agr_final = (-10*math.log10(1+(10**(-AgrPrime/10)-1)*Kgeo))
+        Agr_dict[band] = AgrPrime
+#        Agr_dict[band] = max(0, Agr_final)
 
         # Now interpolate for requested frequencies
     for f in src_freq:

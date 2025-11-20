@@ -64,6 +64,13 @@ class Siren:
         # Stores the boundary (N, E, S, W) of the analysis grid, if needed.
         self.grid_bounds: Optional[Tuple[float, float, float, float]] = None
         
+        # Test point at reference distance (100 feet) for source level validation
+        # Format: (latitude, longitude, Z_AGL) - Z_AGL adjusted to maintain same MSL as siren
+        self.test_point: Optional[AnalysisPoint] = None
+        
+        # Acoustic result at test point: (dBA, dBC)
+        self.test_result: Optional[AcousticResult] = None
+        
         # --- Pre-computed Data for Performance (Populated by precompute methods) ---
         # Pre-computed distances for fast divergence attenuation calculations
         self.horizontal_distances: Optional[np.ndarray] = None  # Total 2D ground distances in meters

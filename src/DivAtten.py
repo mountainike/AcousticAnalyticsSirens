@@ -1,4 +1,4 @@
-import StudyArea_class as StudyArea
+import StudyArea_class_orignal as StudyArea
 import math
 from geopy.distance import geodesic
 from geopy.point import Point

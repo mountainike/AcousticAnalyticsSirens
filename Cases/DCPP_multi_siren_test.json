@@ -1,0 +1,106 @@
+{
+  "version": "1.0",
+  "case_name": "DCPP_multi_siren_test",
+  "sirens": [
+    {
+      "id": "d2958f14-fe3f-47e4-a2a7-91e5e1431edb",
+      "name": "204",
+      "lat": 35.267961,
+      "lng": -120.809493,
+      "height": 50,
+      "sirenType": "FS_2001-SNRB",
+      "contour_file_path": null
+    },
+    {
+      "id": "4c89cc5f-622b-4db7-99ab-8aa964e2710a",
+      "name": "206",
+      "lat": 35.255786,
+      "lng": -120.889533,
+      "height": 50,
+      "sirenType": "FS_2001-SNRB",
+      "contour_file_path": null
+    },
+    {
+      "id": "2006b700-0692-4437-9fa9-fc1d18cbd908",
+      "name": "220",
+      "lat": 35.202633,
+      "lng": -120.769874,
+      "height": 50,
+      "sirenType": "FS_2001-SNRB",
+      "contour_file_path": null
+    },
+    {
+      "id": "cb92df2b-25c7-4613-9848-2b54761f61a1",
+      "name": "334",
+      "lat": 35.16236,
+      "lng": -120.684514,
+      "height": 50,
+      "sirenType": "FS_2001-130",
+      "contour_file_path": null
+    },
+    {
+      "id": "e0dff060-9829-446f-8a69-9249aa100222",
+      "name": "702",
+      "lat": 35.16633,
+      "lng": -120.631197,
+      "height": 50,
+      "sirenType": "FS_2001-SNRB",
+      "contour_file_path": null
+    },
+    {
+      "id": "1b795c95-b943-4992-b0f0-f72c7685ad9b",
+      "name": "801",
+      "lat": 35.329064,
+      "lng": -120.669061,
+      "height": 36,
+      "sirenType": "FS_Eclipse-8",
+      "contour_file_path": null
+    },
+    {
+      "id": "32144893-bba0-4585-8c43-603eae3f67cd",
+      "name": "814",
+      "lat": 35.313133,
+      "lng": -120.624065,
+      "height": 36,
+      "sirenType": "FS_Eclipse-8",
+      "contour_file_path": null
+    },
+    {
+      "id": "691c67f4-5746-422a-8acc-830291a6fbbb",
+      "name": "908",
+      "lat": 35.434845,
+      "lng": -120.838526,
+      "height": 36,
+      "sirenType": "FS_Eclipse-8",
+      "contour_file_path": null
+    },
+    {
+      "id": "bdcecff8-4fd7-427a-8ff6-83d6cd18d7d8",
+      "name": "1006",
+      "lat": 35.099744,
+      "lng": -120.615673,
+      "height": 50,
+      "sirenType": "FS_2001-130",
+      "contour_file_path": null
+    },
+    {
+      "id": "d72642b9-280d-4596-84bb-1310367c0286",
+      "name": "1216",
+      "lat": 35.066223,
+      "lng": -120.536595,
+      "height": 50,
+      "sirenType": "FS_2001-SNRB",
+      "contour_file_path": null
+    }
+  ],
+  "parameters": {
+    "grid_spacing_m": 100.0,
+    "grid_height_m": 1.8,
+    "calc_distance_m": 5000.0,
+    "smallest_feature_acres": 7.0,
+    "temperature_c": 15.9,
+    "relative_humidity_pct": 78.2,
+    "atm_pressure_kpa": 100.76,
+    "meteorological_factor": 5.0
+  }
+}

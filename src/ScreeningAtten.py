@@ -7,7 +7,7 @@ from scipy.spatial import ConvexHull
 from scipy.spatial.distance import euclidean
 import matplotlib.pyplot as plt
 
-def calcScreen(src_hgt, rec_hgt, dp, x_array, y_array, freq, plot_barrier=False):
+def calcScreen(src_hgt, rec_hgt, x_array, y_array, freq, plot_barrier=False):
 
 ##############################################################################################################
 #
@@ -19,7 +19,6 @@ def calcScreen(src_hgt, rec_hgt, dp, x_array, y_array, freq, plot_barrier=False)
 #   rec is the height of the reciever in meters
 #   x_array is an array of distances from the source to the receiver
 #   y_array is an array of ground elevations between the source and the receiver
-#   dp is the total 3D distance from the source to the receiver
 #   freq is a list with the source frequencies.    
 #
 #   src has the coordinates of the source in WGS84
@@ -43,9 +42,9 @@ def calcScreen(src_hgt, rec_hgt, dp, x_array, y_array, freq, plot_barrier=False)
     if LOS_broken(points_array_modified):
         screening_path_points = pathLength(points_array_modified, 0)  #This returns the screening path
 
-        if plot_barrier:
-            plot_screen_path(points_array, screening_path_points, src_hgt, rec_hgt)
-            print("Line of sight is broken")
+ #       if round(x_array[-1]) == 1100:
+ #           print("Line of sight is broken")
+  #          plot_screen_path(points_array, screening_path_points, src_hgt, rec_hgt)
 
         Dz = caclBarrier_noLOS(screening_path_points, lambda_vals)        
     else:
@@ -54,9 +53,9 @@ def calcScreen(src_hgt, rec_hgt, dp, x_array, y_array, freq, plot_barrier=False)
         # We compute the max hight over the terrain
         #zn = iso_9613_2_max_negative_path_difference(points_array, src_hgt, rec_hgt)
         
-        screening_path_points = []
-        screening_path_points.append([0,y_array_modified[0]])
-        screening_path_points.append([dp,y_array_modified[-1]])
+       # screening_path_points = []
+       # screening_path_points.append([0,y_array_modified[0]])
+       # screening_path_points.append([dp,y_array_modified[-1]])
 
         #if plot_barrier:
            # plot_profile(points_array_modified)
