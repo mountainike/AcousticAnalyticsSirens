@@ -1,8 +1,9 @@
 """
-Simplified StudyArea_class.py using RasterManager
+Simplified StudyArea_class.py using Direct API Data Sources
+============================================================
 
-This version delegates all raster fetching/tiling logic to RasterManager,
-keeping StudyArea focused on spatial operations and data access.
+This version uses direct API access for both elevation (USGS 3DEP) and 
+land cover (NLCD) data, eliminating Google Earth Engine dependency.
 """
 
 import os
@@ -12,8 +13,10 @@ import rasterio
 from rasterio.transform import rowcol
 from scipy.spatial.distance import euclidean
 
-# Import the new RasterManager
-from RasterManager import RasterManager, preprocess_nlcd_impedance, preprocess_nlcd_band
+# Import the direct API fetchers
+from USGSElevationFetcher import USGSElevationFetcher
+from NLCDFetcher import NLCDFetcher
+from CensusFetcherAPI import CensusFetcherAPI
 
 # --- Global Configuration Constants ---
 COORDINATE_PRECISION = 4
@@ -23,99 +26,103 @@ ELV_BASE_NAME = 'AOI_DEM'
 IMP_BASE_NAME = 'AOI_SURF'
 TCC_BASE_NAME = 'AOI_TCC'
 CHM_BASE_NAME = 'AOI_CHM'
-
-# DEM Configuration
-DEM_ASSET_ID = 'CGIAR/SRTM90_V4'
-OUTPUT_RESOLUTION_METERS = 90  # Match native resolution
+CENSUS_BASE_NAME = 'AOI_CENSUS'
 
 class StudyArea:
     """
     Manages the geographic boundaries, caching status, and data access 
     for a study area defined by a bounding box.
     
-    Uses RasterManager for all GEE fetching and tiling operations.
+    Uses direct API access for all data:
+    - USGS 3DEP for 10m elevation
+    - MRLC NLCD for 30m land cover, impervious, and tree canopy
+    - US Census Bureau for population density (10m rasterized)
     """
-    
-    def __init__(self, lower_left, upper_right, calcFoliage=False):
-        """Initializes the StudyArea and loads all rasters into memory."""
+        
+    def __init__(self, lower_left, upper_right, calcFoliage=False, calcCensus=False):
+        """
+        Initializes the StudyArea and loads all rasters into memory.
+        
+        Args:
+            lower_left: Tuple (lon, lat) for southwest corner
+            upper_right: Tuple (lon, lat) for northeast corner
+            calcFoliage: Boolean, whether to load tree canopy data
+            calcCensus: Boolean, whether to load census population density data
+        """
         center_lat = (lower_left[1] + upper_right[1]) / 2
         center_lon = (lower_left[0] + upper_right[0]) / 2
         center = (center_lat, center_lon)
 
         self.localPath = self._get_platform_safe_path()
-        self.bucket_name = "temp_tiff_storage"
 
         # Store coordinates
         self.lower_left = lower_left
         self.upper_right = upper_right
         self.center = center
 
-        # Initialize RasterManager
-        self.raster_manager = RasterManager(
-            local_path=self.localPath,
-            bucket_name=self.bucket_name,
-            resolution_meters=OUTPUT_RESOLUTION_METERS
-        )
+        # Initialize data fetchers
+        self.elevation_fetcher = USGSElevationFetcher(cache_dir=self.localPath)
+        self.nlcd_fetcher = NLCDFetcher(cache_dir=self.localPath)
+        self.census_fetcher = CensusFetcherAPI(cache_dir=self.localPath)
 
         # Dictionary to store raster metadata and arrays
         self.rasters = {}
         
-        # Initialize elevation raster
-        self._init_raster('ELV', DEM_ASSET_ID, ELV_BASE_NAME)
+        # Initialize elevation raster (10m USGS 3DEP)
+        self._init_elevation_raster()
         
-        # Initialize impedance raster (requires preprocessing)
+        # Initialize impedance raster (30m NLCD)
         impedance_map = self._load_nlcd_impedance_map()
-        self._init_raster('IMP', 'NLCD_IMPEDANCE', IMP_BASE_NAME,
-                         preprocessing=preprocess_nlcd_impedance(impedance_map))
+        self._init_impedance_raster(impedance_map)
         
         # Initialize foliage rasters if requested
         if calcFoliage:
-            self._init_raster('TCC', 'NLCD_TCC', TCC_BASE_NAME,
-                            preprocessing=preprocess_nlcd_band('percent_tree_cover'))
-            self._init_raster('CHM', 'users/potapovpeter/GEDI_V27', CHM_BASE_NAME)
+            self._init_tree_canopy_raster()
+            self._init_tree_height_raster()
+        
+        # Initialize census density raster if requested
+        if calcCensus:
+            self._init_census_raster()
 
         print(f"\n--- Study Area Initialized ---")
+        print(f"  > Elevation Source: USGS 3DEP 10m (direct API)")
+        print(f"  > Land Cover Source: NLCD 2021 30m (direct API)")
+        if calcCensus:
+            print(f"  > Population Density: US Census 2020 (direct API)")
         print(f"  > Lower Left: {lower_left}")
         print(f"  > Upper Right: {upper_right}")
         print(f"  > Loaded Rasters: {list(self.rasters.keys())}")
-        
-        # Calculate resolution (keep for compatibility)
+
+        # Calculate resolution
         if 'ELV' in self.rasters:
             self._calculate_resolution(center)
 
-    def _init_raster(self, raster_key, asset_id, base_name, preprocessing=None):
+    def _init_elevation_raster(self):
         """
-        Initialize a single raster using RasterManager.
-        
-        Args:
-            raster_key: Key for self.rasters dict (e.g., 'ELV', 'IMP')
-            asset_id: GEE asset ID
-            base_name: Base filename for caching
-            preprocessing: Optional preprocessing function for RasterManager
+        Initialize elevation raster using USGS 3DEP direct API.
         """
-        # Create unique filename
         unique_filename = self._create_unique_filename(
-            self.lower_left, self.upper_right, base_name
+            self.lower_left, 
+            self.upper_right, 
+            'AOI_DEM_3DEP10m'
         )
         
-        print(f"\n{raster_key}: Fetching {unique_filename}...")
+        print(f"\nELEVATION: Fetching {unique_filename}...")
         
-        # Use RasterManager to fetch (with automatic tiling if needed)
         try:
-            raster_path = self.raster_manager.fetch_raster(
-                asset_id=asset_id,
+            # Fetch elevation data from USGS
+            raster_path = self.elevation_fetcher.fetch_elevation(
                 lower_left=self.lower_left,
                 upper_right=self.upper_right,
-                output_filename=unique_filename,
-                preprocessing_func=preprocessing
+                output_filename=unique_filename
             )
             
             # Load raster into memory
-            print(f"   Loading {raster_key} into memory...")
+            print(f"   Loading elevation into memory...")
             with rasterio.open(raster_path) as src:
                 data = src.read(1)
                 
-                self.rasters[raster_key] = {
+                self.rasters['ELV'] = {
                     'data': data,
                     'transform': src.transform,
                     'crs': src.crs,
@@ -126,10 +133,258 @@ class StudyArea:
                     'file_path': raster_path
                 }
             
-            print(f"   ✅ {raster_key} loaded: {data.shape} ({data.dtype})")
+            print(f"   ✅ Elevation loaded: {data.shape} ({data.dtype})")
             
         except Exception as e:
-            print(f"   ❌ Failed to load {raster_key}: {e}")
+            print(f"   ❌ Failed to load elevation: {e}")
+            raise
+
+    def _init_impedance_raster(self, impedance_map):
+        """
+        Initialize ground impedance raster from NLCD land cover.
+        
+        Downloads NLCD land cover data and converts to acoustic impedance values.
+        
+        Args:
+            impedance_map: Dictionary mapping NLCD codes to impedance factors
+        """
+        unique_filename = self._create_unique_filename(
+            self.lower_left,
+            self.upper_right,
+            'AOI_NLCD_LANDCOVER'
+        )
+        
+        print(f"\nIMPEDANCE: Fetching {unique_filename}...")
+        
+        try:
+            # Fetch NLCD land cover data
+            nlcd_path = self.nlcd_fetcher.fetch_nlcd(
+                lower_left=self.lower_left,
+                upper_right=self.upper_right,
+                output_filename=unique_filename,
+                product='landcover'
+            )
+            
+            # Load NLCD and convert to impedance
+            print(f"   Converting land cover to impedance values...")
+            with rasterio.open(nlcd_path) as src:
+                nlcd_data = src.read(1)
+                
+                # Convert NLCD codes to impedance values
+                impedance_data = self._nlcd_to_impedance(nlcd_data, impedance_map)
+                
+                self.rasters['IMP'] = {
+                    'data': impedance_data,
+                    'transform': src.transform,
+                    'crs': src.crs,
+                    'bounds': src.bounds,
+                    'shape': impedance_data.shape,
+                    'nodata': 0.5,  # Default impedance
+                    'resolution': src.res,
+                    'file_path': nlcd_path
+                }
+            
+            print(f"   ✅ Impedance loaded: {impedance_data.shape} ({impedance_data.dtype})")
+            
+            # Print impedance statistics
+            valid_data = impedance_data[impedance_data != 0.5]
+            if len(valid_data) > 0:
+                print(f"   Impedance range: {np.min(valid_data):.2f} - {np.max(valid_data):.2f}")
+            
+        except Exception as e:
+            print(f"   ❌ Failed to load impedance: {e}")
+            raise
+
+    def _init_tree_canopy_raster(self):
+        """
+        Initialize tree canopy cover raster from NLCD.
+        
+        Downloads NLCD tree canopy percentage data.
+        """
+        unique_filename = self._create_unique_filename(
+            self.lower_left,
+            self.upper_right,
+            'AOI_NLCD_CANOPY'
+        )
+        
+        print(f"\nTREE CANOPY: Fetching {unique_filename}...")
+        
+        try:
+            # Fetch NLCD tree canopy data
+            canopy_path = self.nlcd_fetcher.fetch_nlcd(
+                lower_left=self.lower_left,
+                upper_right=self.upper_right,
+                output_filename=unique_filename,
+                product='tree_canopy'
+            )
+            
+            # Load tree canopy data
+            print(f"   Loading tree canopy into memory...")
+            with rasterio.open(canopy_path) as src:
+                data = src.read(1)
+                
+                self.rasters['TCC'] = {
+                    'data': data,
+                    'transform': src.transform,
+                    'crs': src.crs,
+                    'bounds': src.bounds,
+                    'shape': data.shape,
+                    'nodata': 255,
+                    'resolution': src.res,
+                    'file_path': canopy_path
+                }
+            
+            print(f"   ✅ Tree canopy loaded: {data.shape} ({data.dtype})")
+            
+            # Print canopy statistics
+            valid_data = data[data != 255]
+            if len(valid_data) > 0:
+                print(f"   Canopy cover: mean={np.mean(valid_data):.1f}%, max={np.max(valid_data):.1f}%")
+            
+        except Exception as e:
+            print(f"   ❌ Failed to load tree canopy: {e}")
+            raise
+
+    def _init_tree_height_raster(self):
+        """
+        Initialize tree height raster from NLCD.
+        
+        Downloads NLCD tree canopy height data (meters).
+        """
+        unique_filename = self._create_unique_filename(
+            self.lower_left,
+            self.upper_right,
+            'AOI_NLCD_HEIGHT'
+        )
+        
+        print(f"\nTREE HEIGHT: Fetching {unique_filename}...")
+        
+        try:
+            # Fetch NLCD tree height data
+            height_path = self.nlcd_fetcher.fetch_nlcd(
+                lower_left=self.lower_left,
+                upper_right=self.upper_right,
+                output_filename=unique_filename,
+                product='tree_height'
+            )
+            
+            # Load tree height data
+            print(f"   Loading tree height into memory...")
+            with rasterio.open(height_path) as src:
+                data = src.read(1)
+                
+                self.rasters['CHM'] = {
+                    'data': data,
+                    'transform': src.transform,
+                    'crs': src.crs,
+                    'bounds': src.bounds,
+                    'shape': data.shape,
+                    'nodata': 255,
+                    'resolution': src.res,
+                    'file_path': height_path
+                }
+            
+            print(f"   ✅ Tree height loaded: {data.shape} ({data.dtype})")
+            
+            # Print height statistics
+            valid_data = data[data != 255]
+            if len(valid_data) > 0:
+                print(f"   Tree height: mean={np.mean(valid_data):.1f}m, max={np.max(valid_data):.1f}m")
+            
+        except Exception as e:
+            print(f"   ❌ Failed to load tree height: {e}")
+            raise
+
+    def _init_census_raster(self):
+        """
+        Initialize census population density raster.
+        
+        Downloads US Census block data and rasterizes to 10m resolution.
+        Density values are in people per square mile.
+        """
+        unique_filename = self._create_unique_filename(
+            self.lower_left,
+            self.upper_right,
+            'AOI_CENSUS_DENSITY'
+        )
+        
+        print(f"\nCENSUS DENSITY: Fetching {unique_filename}...")
+        
+        try:
+            # Fetch census population density data
+            census_path = self.census_fetcher.fetch_population_density(
+                lower_left=self.lower_left,
+                upper_right=self.upper_right,
+                output_filename=unique_filename
+            )
+            
+            # Load census density data
+            print(f"   Loading population density into memory...")
+            with rasterio.open(census_path) as src:
+                data = src.read(1)
+                
+                # Store metadata for data provenance
+                tags = src.tags()
+                
+                self.rasters['CENSUS'] = {
+                    'data': data,
+                    'transform': src.transform,
+                    'crs': src.crs,
+                    'bounds': src.bounds,
+                    'shape': data.shape,
+                    'nodata': -9999.0,
+                    'resolution': src.res,
+                    'file_path': census_path,
+                    'metadata': tags  # Store census metadata for reporting
+                }
+            
+            print(f"   ✅ Census density loaded: {data.shape} ({data.dtype})")
+            
+            # Print density statistics
+            valid_data = data[data > 0]
+            if len(valid_data) > 0:
+                print(f"   Population density statistics:")
+                print(f"     Mean: {np.mean(valid_data):.1f} people/sq mi")
+                print(f"     Median: {np.median(valid_data):.1f} people/sq mi")
+                print(f"     Max: {np.max(valid_data):.1f} people/sq mi")
+                
+                # FEMA threshold analysis
+                high_density_pixels = np.sum(data >= 2000)
+                low_density_pixels = np.sum((data > 0) & (data < 2000))
+                total_populated = high_density_pixels + low_density_pixels
+                
+                if total_populated > 0:
+                    print(f"   FEMA threshold analysis (2000 people/sq mi):")
+                    print(f"     High density (≥2000): {100*high_density_pixels/total_populated:.1f}% of populated area")
+                    print(f"     Low density (<2000):  {100*low_density_pixels/total_populated:.1f}% of populated area")
+            else:
+                print(f"   ⚠️  No population found in study area")
+            
+        except Exception as e:
+            print(f"   ❌ Failed to load census density: {e}")
+            raise
+
+    @staticmethod
+    def _nlcd_to_impedance(nlcd_array, impedance_map):
+        """
+        Convert NLCD land cover codes to acoustic impedance values.
+        
+        Args:
+            nlcd_array: numpy array of NLCD land cover codes
+            impedance_map: Dictionary mapping NLCD codes to impedance factors
+        
+        Returns:
+            numpy array of impedance values (float32)
+        """
+        # Initialize with default impedance
+        impedance = np.full(nlcd_array.shape, 0.5, dtype=np.float32)
+        
+        # Map NLCD codes to impedance values
+        for nlcd_code, impedance_value in impedance_map.items():
+            mask = (nlcd_array == nlcd_code)
+            impedance[mask] = impedance_value
+        
+        return impedance
 
     # ============================================================================
     # SAMPLING METHODS (with interpolation support)
@@ -196,36 +451,27 @@ class StudyArea:
             return nodata
         
         # Get corner values
-        q11 = data[row_floor, col_floor]
-        q12 = data[row_floor, col_ceil]
-        q21 = data[row_ceil, col_floor]
-        q22 = data[row_ceil, col_ceil]
+        v00 = data[row_floor, col_floor]
+        v01 = data[row_floor, col_ceil]
+        v10 = data[row_ceil, col_floor]
+        v11 = data[row_ceil, col_ceil]
         
-        # Handle nodata
-        if np.isnan(q11) or np.isnan(q12) or np.isnan(q21) or np.isnan(q22):
-            return nodata
-        
-        # If on grid point
-        if row_floor == row_ceil and col_floor == col_ceil:
-            return float(q11)
+        # Check for nodata in corners
+        if nodata is not None:
+            if any(v == nodata for v in [v00, v01, v10, v11]):
+                return nodata
         
         # Interpolation weights
-        dr = row - row_floor
-        dc = col - col_floor
+        row_weight = row - row_floor
+        col_weight = col - col_floor
         
         # Bilinear interpolation
-        if row_floor == row_ceil:
-            value = q11 * (1 - dc) + q12 * dc
-        elif col_floor == col_ceil:
-            value = q11 * (1 - dr) + q21 * dr
-        else:
-            value = (q11 * (1 - dr) * (1 - dc) +
-                    q12 * (1 - dr) * dc +
-                    q21 * dr * (1 - dc) +
-                    q22 * dr * dc)
+        v0 = v00 * (1 - col_weight) + v01 * col_weight
+        v1 = v10 * (1 - col_weight) + v11 * col_weight
+        value = v0 * (1 - row_weight) + v1 * row_weight
         
         return float(value)
-    
+
     def batch_sample_points(self, points, raster_key='ELV', interpolate=False):
         """
         Sample multiple points at once from a raster (vectorized operation).
@@ -314,6 +560,54 @@ class StudyArea:
                 samples[i] = self._bilinear_interpolate(raster, rows[i], cols[i])
                 
         return samples
+
+    def line_samples(self, src, rec, num_samples, raster_key='IMP', interpolate=False):
+        """
+        Sample raster values along a line from source to receiver.
+        
+        Args:
+            src: Source position (lat, lon, z_agl)
+            rec: Receiver position (lat, lon, z_agl)
+            num_samples: Number of samples along the line
+            raster_key: Which raster to sample
+            interpolate: Use bilinear interpolation
+            
+        Returns:
+            np.ndarray: Array of sampled values
+        """
+        if raster_key not in self.rasters:
+            raise ValueError(f"Raster '{raster_key}' not loaded")
+        
+        raster = self.rasters[raster_key]
+        data = raster['data']
+        transform = raster['transform']
+        nodata = raster['nodata'] if raster['nodata'] is not None else np.nan
+        
+        # Generate points along line
+        t = np.linspace(0, 1, num_samples)
+        lats = src[0] + t * (rec[0] - src[0])
+        lons = src[1] + t * (rec[1] - src[1])
+        
+        # Convert to pixel coordinates
+        rows, cols = rowcol(transform, lons, lats)
+        
+        # Sample
+        samples = np.full(num_samples, nodata, dtype=np.float64)
+        
+        if not interpolate:
+            # Nearest neighbor
+            for i in range(num_samples):
+                row = int(round(rows[i]))
+                col = int(round(cols[i]))
+                if (0 <= row < raster['shape'][0] and 
+                    0 <= col < raster['shape'][1]):
+                    samples[i] = raster['data'][row, col]
+        else:
+            # Bilinear interpolation
+            for i in range(num_samples):
+                samples[i] = self._bilinear_interpolate(raster, rows[i], cols[i])
+                
+        return samples
     
     def batch_line_samples(self, src, receivers, num_samples, raster_key='IMP'):
         """
@@ -367,7 +661,7 @@ class StudyArea:
         
         # Reshape to (n_receivers, num_samples)
         return samples_flat.reshape(n_receivers, num_samples)
-    
+
     # ============================================================================
     # LEGACY COMPATIBILITY PROPERTIES
     # ============================================================================

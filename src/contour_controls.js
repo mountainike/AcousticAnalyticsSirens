@@ -5,6 +5,7 @@
 
 let contourControlDialog = null;
 let contourVisibilityState = {}; // Stores visibility state for each siren/level
+let femaOverlayLayers = []; // Stores FEMA overlay layers
 
 /**
  * Creates and shows the floating contour control dialog
@@ -247,6 +248,7 @@ function removeAllContours() {
     // Clear the array
     const removedCount = contourLayers.length;
     contourLayers = [];
+    removeAllFEMAOverlays();
     
     console.log(`Successfully removed ${removedCount} contour layers from map`);
     
@@ -412,6 +414,7 @@ function updateContourControlTree(sirenContourData) {
         
         sirenDiv.appendChild(sirenHeader);
         sirenDiv.appendChild(levelsDiv);
+        addFEMAOverlayControl(sirenDiv, siren);
         content.appendChild(sirenDiv);
     });
     
@@ -442,6 +445,13 @@ function toggleSirenVisibility(sirenId, isVisible) {
     levelCheckboxes.forEach(function(checkbox) {
         checkbox.checked = isVisible;
     });
+
+    //  Also toggle FEMA overlay for this siren
+    const femaCheckbox = document.getElementById(`fema-${sirenId}`);
+    if (femaCheckbox) {
+        femaCheckbox.checked = isVisible;
+        toggleFEMAOverlay(sirenId, isVisible);
+}
 }
 
 /**
@@ -514,4 +524,221 @@ function hideContourControls() {
     if (contourControlDialog) {
         contourControlDialog.style.display = 'none';
     }
+}
+
+function addFEMAOverlayControl(sirenDiv, siren) {
+    // Create FEMA control section (same indentation as levels)
+    const femaDiv = document.createElement('div');
+    femaDiv.style.cssText = `
+        margin-left: 25px;
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid #ddd;
+    `;
+    
+    const femaCheckbox = document.createElement('input');
+    femaCheckbox.type = 'checkbox';
+    femaCheckbox.id = `fema-${siren.sirenId}`;
+    femaCheckbox.checked = true; // Default to visible
+    femaCheckbox.style.marginRight = '8px';
+    
+    // Red warning box icon
+    const warningBox = document.createElement('span');
+    warningBox.style.cssText = `
+        display: inline-block;
+        width: 20px;
+        height: 12px;
+        background-color: #FF0000;
+        border: 1px solid #333;
+        margin-right: 5px;
+        vertical-align: middle;
+        position: relative;
+    `;
+    
+    // Add white stipple pattern effect
+    warningBox.innerHTML = `
+        <svg width="20" height="12" style="position: absolute; top: 0; left: 0;">
+            <defs>
+                <pattern id="stipple-${siren.sirenId}" width="4" height="4" patternUnits="userSpaceOnUse">
+                    <circle cx="2" cy="2" r="0.8" fill="white" opacity="0.5"/>
+                </pattern>
+            </defs>
+            <rect width="20" height="12" fill="url(#stipple-${siren.sirenId})"/>
+        </svg>
+    `;
+    
+    // Checkbox change handler
+    femaCheckbox.addEventListener('change', function(e) {
+        e.stopPropagation();
+        toggleFEMAOverlay(siren.sirenId, this.checked);
+    });
+    
+    const femaLabel = document.createElement('span');
+    femaLabel.textContent = 'FEMA Non-Compliant';
+    femaLabel.style.cssText = `
+        cursor: pointer;
+        font-size: 12px;
+        color: #d9534f;
+        font-weight: 500;
+    `;
+    
+    // Click label to toggle checkbox
+    femaLabel.addEventListener('click', function(e) {
+        e.stopPropagation();
+        femaCheckbox.checked = !femaCheckbox.checked;
+        toggleFEMAOverlay(siren.sirenId, femaCheckbox.checked);
+    });
+    
+    // Info icon with tooltip
+    const infoIcon = document.createElement('span');
+    infoIcon.textContent = ' ℹ️';
+    infoIcon.style.cssText = `
+        cursor: help;
+        font-size: 14px;
+    `;
+    infoIcon.title = 'Shows areas not meeting FEMA siren coverage requirements (≥60 dBC for <2000 people/sq mi, ≥70 dBC for ≥2000 people/sq mi)';
+    
+    femaDiv.appendChild(femaCheckbox);
+    femaDiv.appendChild(warningBox);
+    femaDiv.appendChild(femaLabel);
+    femaDiv.appendChild(infoIcon);
+    
+    sirenDiv.appendChild(femaDiv);
+}
+
+/**
+ * Toggles visibility of FEMA overlay for a specific siren
+ */
+function toggleFEMAOverlay(sirenId, isVisible) {
+    console.log(`toggleFEMAOverlay: ${sirenId}, visible: ${isVisible}`);
+    
+    // Find and toggle the FEMA layer
+    femaOverlayLayers.forEach(function(layerInfo) {
+        if (layerInfo.sirenId === sirenId) {
+            layerInfo.layer.setMap(isVisible ? map : null);
+            layerInfo.visible = isVisible;
+            console.log(`Toggled FEMA overlay for siren ${sirenId}`);
+        }
+    });
+}
+
+/**
+ * Loads FEMA overlay GeoJSON for a siren
+ * Called from Python after contours are generated
+ */
+function displayFEMAOverlay(geojsonString, sirenId, sirenName) {
+    if (!map) {
+        console.error("Map is not initialized. Cannot display FEMA overlay.");
+        return;
+    }
+    
+    console.log(`Loading FEMA overlay for siren: ${sirenName} (${sirenId})`);
+    
+    try {
+        const geojsonData = JSON.parse(geojsonString);
+        
+        if (!geojsonData.features || geojsonData.features.length === 0) {
+            console.log(`No FEMA non-compliant areas for siren ${sirenName}`);
+            return;
+        }
+        
+        console.log(`FEMA overlay has ${geojsonData.features.length} feature(s)`);
+        
+        // Create data layer for FEMA overlay
+        const dataLayer = new google.maps.Data();
+        dataLayer.addGeoJson(geojsonData);
+        
+        // Style the FEMA overlay
+        dataLayer.setStyle(function(feature) {
+            const properties = {};
+            feature.forEachProperty((value, key) => {
+                properties[key] = value;
+            });
+            
+            return {
+                fillColor: properties.FILL || '#FFFFFF',        // White fill
+                fillOpacity: properties.FILL_OPACITY || 0.3,    // 30% opacity
+                strokeColor: properties.STROKE || '#FF0000',    // Red boundary
+                strokeWeight: properties.STROKE_WIDTH || 4,     // 4px bold line
+                strokeOpacity: 1.0,
+                zIndex: 100  // Ensure it's above contours
+            };
+        });
+        
+        // Add click handler for info
+        dataLayer.addListener('click', function(event) {
+            const properties = {};
+            event.feature.forEachProperty((value, key) => {
+                properties[key] = value;
+            });
+            
+            const area_m2 = properties.AREA_M2 || 0;
+            const area_km2 = (area_m2 / 1e6).toFixed(2);
+            
+            const infoContent = `
+                <div style="font-family: Arial, sans-serif;">
+                    <h3 style="margin: 0 0 10px 0; color: #d9534f;">⚠️ FEMA Non-Compliant Area</h3>
+                    <p style="margin: 5px 0;"><strong>Siren:</strong> ${sirenName}</p>
+                    <p style="margin: 5px 0;"><strong>Area:</strong> ${area_m2.toLocaleString()} m² (${area_km2} km²)</p>
+                    <p style="margin: 5px 0; font-size: 12px; color: #666;">
+                        ${properties.DESCRIPTION || 'Areas not meeting FEMA siren coverage requirements'}
+                    </p>
+                </div>
+            `;
+            
+            const infowindow = new google.maps.InfoWindow({
+                content: infoContent,
+                position: event.latLng
+            });
+            
+            infowindow.open(map);
+        });
+        
+        // Add to map
+        dataLayer.setMap(map);
+        
+        // Store layer info
+        femaOverlayLayers.push({
+            sirenId: sirenId,
+            sirenName: sirenName,
+            layer: dataLayer,
+            visible: true
+        });
+        
+        console.log(`FEMA overlay loaded successfully for ${sirenName}`);
+        
+        // Update the checkbox in the UI if it exists
+        const femaCheckbox = document.getElementById(`fema-${sirenId}`);
+        if (femaCheckbox) {
+            femaCheckbox.checked = true;
+        }
+        
+    } catch (e) {
+        console.error(`Error displaying FEMA overlay for ${sirenName}:`, e.message);
+    }
+}
+
+/**
+ * Removes FEMA overlays for a specific siren
+ */
+function removeFEMAOverlayForSiren(sirenId) {
+    femaOverlayLayers = femaOverlayLayers.filter(function(layerInfo) {
+        if (layerInfo.sirenId === sirenId) {
+            layerInfo.layer.setMap(null);
+            console.log(`Removed FEMA overlay for siren ${sirenId}`);
+            return false; // Remove from array
+        }
+        return true; // Keep in array
+    });
+}
+
+/**
+ * Removes all FEMA overlays from the map
+ */
+function removeAllFEMAOverlays() {
+    femaOverlayLayers.forEach(function(layerInfo) {
+        layerInfo.layer.setMap(null);
+    });
+    femaOverlayLayers = [];
+    console.log("All FEMA overlays removed");
 }

@@ -1,0 +1,360 @@
+"""
+FEMA Compliance Overlay Generator
+===================================
+
+Generates GeoJSON overlay showing FEMA non-compliant areas with:
+- Bold red boundary
+- White stippled fill pattern
+
+Integrates with existing ContourLogic.py system.
+"""
+
+import numpy as np
+from scipy.interpolate import griddata
+from skimage import measure
+from shapely.geometry import Polygon, MultiPolygon, mapping
+from shapely.ops import unary_union, transform
+import pyproj
+from pyproj import CRS, Transformer
+from typing import List, Dict, Any, Tuple
+import fiona
+from SirenClass import Siren
+
+
+def generate_fema_compliance_overlay(
+    siren: Siren,
+    resolution_m: float = 20.0,
+    buffer_m: float = 100.0,
+    output_base_name: str = None
+) -> List[Dict[str, Any]]:
+    """
+    Generates a GeoJSON overlay showing FEMA non-compliant areas.
+    
+    Creates polygons for areas where the siren does not meet FEMA requirements:
+    - Areas with <2000 people/sq mi requiring ≥60 dBC
+    - Areas with ≥2000 people/sq mi requiring ≥70 dBC
+    
+    Visual style:
+    - Bold red boundary (3-4px)
+    - White stippled fill pattern (semi-transparent)
+    
+    Args:
+        siren (Siren): Siren object with FEMA_compliance calculated
+        resolution_m (float): Grid resolution for polygon generation
+        buffer_m (float): Buffer around data extent
+        output_base_name (str): Optional base name for output files
+    
+    Returns:
+        List[Dict[str, Any]]: GeoJSON-compatible feature dictionaries
+    """
+    # Validate inputs
+    if not hasattr(siren, 'FEMA_compliance') or siren.FEMA_compliance is None:
+        raise ValueError(
+            f"Siren '{siren.name}' does not have FEMA compliance calculated. "
+            "Run calculate_FEMA_compliance() first."
+        )
+    
+    if siren.analysis_points is None or len(siren.analysis_points) == 0:
+        raise ValueError(f"Siren '{siren.name}' has no analysis points.")
+    
+    print(f"\nGenerating FEMA compliance overlay for siren: {siren.name}")
+    
+    # 1. --- Prepare Data Arrays ---
+    
+    # Extract coordinates from analysis_points
+    lon_points = np.array([p[1] for p in siren.analysis_points])  # Longitude
+    lat_points = np.array([p[0] for p in siren.analysis_points])  # Latitude
+    
+    # Use FEMA_compliance as z-values (0 = non-compliant, 1 = compliant)
+    compliance_values = siren.FEMA_compliance.astype(float)
+    
+    # 2. --- Interpolate to UTM Grid ---
+    
+    utm_grid_x, utm_grid_y, compliance_grid, utm_crs = interpolate_compliance_to_utm_grid(
+        lon_points=lon_points,
+        lat_points=lat_points,
+        compliance_values=compliance_values,
+        resolution_m=resolution_m,
+        buffer_m=buffer_m
+    )
+    
+    # 3. --- Generate Non-Compliant Polygon ---
+    
+    non_compliant_features = extract_non_compliant_polygons(
+        grid_x=utm_grid_x,
+        grid_y=utm_grid_y,
+        compliance_grid=compliance_grid,
+        utm_crs=utm_crs
+    )
+    
+    # 4. --- Write to GeoJSON (if output name provided) ---
+    
+    if output_base_name:
+        write_fema_overlay_to_file(non_compliant_features, output_base_name)
+    
+    print(f"✅ FEMA compliance overlay generated: {len(non_compliant_features)} feature(s)")
+    
+    return non_compliant_features
+
+
+def interpolate_compliance_to_utm_grid(
+    lon_points: np.ndarray,
+    lat_points: np.ndarray,
+    compliance_values: np.ndarray,
+    resolution_m: float = 20.0,
+    buffer_m: float = 100.0
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, CRS]:
+    """
+    Interpolates compliance values onto a UTM grid.
+    
+    Similar to interpolate_to_utm_grid in ContourLogic.py but optimized for binary data.
+    """
+    # Determine UTM zone
+    center_lon = np.mean(lon_points)
+    center_lat = np.mean(lat_points)
+    
+    utm_zone = int((center_lon + 180) / 6) + 1
+    epsg_code = 32600 + utm_zone
+    utm_crs = CRS.from_epsg(epsg_code)
+    utm_epsg = utm_crs.to_string()
+    
+    # Transform to UTM
+    transformer = pyproj.Transformer.from_crs("epsg:4326", utm_epsg, always_xy=True).transform
+    utm_easting_points, utm_northing_points = transformer(lon_points, lat_points)
+    
+    print(f"  Transforming {len(lon_points)} compliance points to UTM: {utm_epsg}")
+    
+    # Define grid bounds
+    min_x = np.array(utm_easting_points).min() - buffer_m
+    max_x = np.array(utm_easting_points).max() + buffer_m
+    min_y = np.array(utm_northing_points).min() - buffer_m
+    max_y = np.array(utm_northing_points).max() + buffer_m
+    
+    # Create grid
+    x_range = np.arange(min_x, max_x, resolution_m)
+    y_range = np.arange(min_y, max_y, resolution_m)
+    utm_grid_x, utm_grid_y = np.meshgrid(x_range, y_range)
+    
+    # Interpolate compliance values
+    input_points = np.vstack((utm_easting_points, utm_northing_points)).T
+    target_points_flat = np.vstack([utm_grid_x.ravel(), utm_grid_y.ravel()]).T
+    grid_shape = utm_grid_x.shape
+    
+    # Use nearest neighbor for binary data to avoid interpolation artifacts
+    compliance_flat = griddata(
+        input_points,
+        compliance_values,
+        target_points_flat,
+        method='nearest'
+    )
+    
+    compliance_grid = compliance_flat.reshape(grid_shape)
+    
+    # Mark edges as compliant (1) to avoid edge artifacts
+    compliance_grid = np.nan_to_num(compliance_grid, nan=1.0)
+    
+    print(f"  Interpolated onto grid: {compliance_grid.shape}")
+    
+    return utm_grid_x, utm_grid_y, compliance_grid, utm_crs
+
+
+def extract_non_compliant_polygons(
+    grid_x: np.ndarray,
+    grid_y: np.ndarray,
+    compliance_grid: np.ndarray,
+    utm_crs: CRS
+) -> List[Dict[str, Any]]:
+    """
+    Extracts polygons representing non-compliant areas.
+    
+    Uses scikit-image to find contours at the compliance threshold (0.5),
+    then converts to proper polygons with holes.
+    """
+    features = []
+    
+    # Create mask for non-compliant areas (compliance < 0.5)
+    non_compliant_mask = compliance_grid < 0.5
+    
+    # Find contours
+    contours = measure.find_contours(non_compliant_mask, 0.5)
+    
+    if len(contours) == 0:
+        print("  ✅ All areas are FEMA compliant - no overlay needed")
+        return features
+    
+    print(f"  Found {len(contours)} non-compliant boundary contours")
+    
+    # Get grid parameters for coordinate conversion
+    dx = grid_x[0, 1] - grid_x[0, 0]
+    dy = grid_y[1, 0] - grid_y[0, 0]
+    origin_x = grid_x[0, 0]
+    origin_y = grid_y[0, 0]
+    
+    # Convert contours to UTM polygons
+    utm_polygons = []
+    for contour in contours:
+        utm_coords = []
+        for row, col in contour:
+            x = origin_x + col * dx
+            y = origin_y + row * dy
+            utm_coords.append((x, y))
+        
+        if len(utm_coords) >= 3:
+            try:
+                poly = Polygon(utm_coords).buffer(0)  # Auto-repair topology
+                if poly.is_valid and not poly.is_empty and poly.area > 100:  # Minimum 100 m²
+                    utm_polygons.append(poly)
+            except Exception:
+                continue
+    
+    if not utm_polygons:
+        print("  ✅ No significant non-compliant areas found")
+        return features
+    
+    # Merge all non-compliant polygons
+    merged_utm = unary_union(utm_polygons)
+    
+    # Ensure MultiPolygon for consistent handling
+    if merged_utm.geom_type == 'Polygon':
+        merged_utm = MultiPolygon([merged_utm])
+    
+    # Transform to WGS84 for GeoJSON output
+    transformer = Transformer.from_crs(utm_crs, "EPSG:4326", always_xy=True)
+    polygon_wgs84 = transform(transformer.transform, merged_utm)
+    
+    # Calculate total non-compliant area
+    if merged_utm.geom_type == 'Polygon':
+        area_m2 = abs(merged_utm.area)
+    else:
+        area_m2 = sum(abs(poly.area) for poly in merged_utm.geoms)
+    
+    print(f"  Non-compliant area: {area_m2:,.0f} m² ({area_m2/1e6:.2f} km²)")
+    
+    # Create feature with styling properties
+    features.append({
+        'geometry': polygon_wgs84,
+        'properties': {
+            'TYPE': 'FEMA_NON_COMPLIANT',
+            'AREA_M2': round(area_m2, 2),
+            'DESCRIPTION': 'Areas not meeting FEMA siren coverage requirements',
+            # Styling hints for rendering
+            'STROKE': '#FF0000',      # Red boundary
+            'STROKE_WIDTH': 4,        # Bold 4px line
+            'FILL': '#FFFFFF',        # White fill
+            'FILL_OPACITY': 0.3,      # 30% opacity for stipple effect
+            'FILL_PATTERN': 'stipple' # Request stippled pattern
+        }
+    })
+    
+    return features
+
+
+def write_fema_overlay_to_file(
+    features: List[Dict[str, Any]],
+    output_base_name: str
+):
+    """
+    Writes FEMA compliance overlay to GeoJSON file.
+    """
+    if not features:
+        print("  No features to write")
+        return
+    
+    schema = {
+        'geometry': 'MultiPolygon',
+        'properties': {
+            'TYPE': 'str',
+            'AREA_M2': 'float',
+            'DESCRIPTION': 'str',
+            'STROKE': 'str',
+            'STROKE_WIDTH': 'int',
+            'FILL': 'str',
+            'FILL_OPACITY': 'float',
+            'FILL_PATTERN': 'str'
+        }
+    }
+    
+    geojson_filename = f"{output_base_name}_fema_overlay.geojson"
+    
+    with fiona.open(
+        geojson_filename, 'w',
+        driver='GeoJSON',
+        crs="EPSG:4326",
+        schema=schema
+    ) as f:
+        for feat in features:
+            f.write({
+                'geometry': mapping(feat['geometry']),
+                'properties': feat['properties']
+            })
+    
+    print(f"  📄 Wrote FEMA overlay to: {geojson_filename}")
+
+
+# Example integration with existing contour generation
+def generate_siren_contours_with_fema(
+    siren: Siren,
+    contour_band: str = 'dBC',
+    include_fema_overlay: bool = False,
+    resolution_m: float = 20.0,
+    buffer_m: float = 100.0,
+    levels: List[float] = list(range(40, 139, 5))
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Generates both acoustic contours and optional FEMA compliance overlay.
+    
+    Returns:
+        Tuple containing:
+        - List of acoustic contour features
+        - List of FEMA overlay features (empty if not requested)
+    """
+    from ContourLogic import generate_siren_contours
+    
+    # Generate acoustic contours
+    acoustic_features = generate_siren_contours(
+        siren=siren,
+        contour_band=contour_band,
+        resolution_m=resolution_m,
+        buffer_m=buffer_m,
+        levels=levels
+    )
+    
+    # Generate FEMA overlay if requested
+    fema_features = []
+    if include_fema_overlay:
+        try:
+            output_base = f"{siren.generate_unique_filename()}_{contour_band.lower()}"
+            fema_features = generate_fema_compliance_overlay(
+                siren=siren,
+                resolution_m=resolution_m,
+                buffer_m=buffer_m,
+                output_base_name=output_base
+            )
+        except ValueError as e:
+            print(f"  ⚠️  Could not generate FEMA overlay: {e}")
+    
+    return acoustic_features, fema_features
+
+
+if __name__ == '__main__':
+    """
+    Example usage
+    """
+    print("FEMA Compliance Overlay Generator - Example Usage")
+    print("=" * 60)
+    print()
+    print("# After calculating acoustics and FEMA compliance:")
+    print()
+    print("from FEMA_overlay import generate_siren_contours_with_fema")
+    print()
+    print("acoustic_contours, fema_overlay = generate_siren_contours_with_fema(")
+    print("    siren=my_siren,")
+    print("    contour_band='dBC',")
+    print("    include_fema_overlay=True  # Enable FEMA overlay")
+    print(")")
+    print()
+    print("# This creates:")
+    print("# 1. Standard acoustic contour GeoJSON files")
+    print("# 2. FEMA overlay GeoJSON with styling properties:")
+    print("#    - Red 4px boundary")
+    print("#    - White 30% opacity stippled fill")

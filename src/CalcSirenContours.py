@@ -9,10 +9,11 @@ from typing import List
 from SirenClass import Siren, AnalysisPoint, AcousticResult
 from geopy.distance import geodesic
 from geopy.point import Point
-from StudyArea_class_orignal import StudyArea
+from StudyArea_class import StudyArea
 from weightings import (AWeight, CWeight)
 from ContourLogic import generate_siren_contours as contourOut
 from PyQt6.QtCore import QObject, pyqtSignal
+from FEMA_compliance import calculate_FEMA_compliance, generate_fema_compliance_overlay
 
 # Conversion factor (Feet to Meters)
 FEET_TO_METERS = 0.3048
@@ -259,7 +260,8 @@ class ProgressSignals(QObject):
 
 def CalcSirens(siren_list: List[Siren], parameters: dict, 
                progress_signals: ProgressSignals = None, 
-               cancel_flag: callable = None):
+               cancel_flag: callable = None,
+               generate_fema_overlay: bool = False):
     """
     Orchestrates the analysis process for a list of Siren objects.
     This function will be run in a separate QThread.
@@ -289,7 +291,13 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
         if progress_signals:
             progress_signals.status_update.emit("Creating study area...")
         
-        study_area = StudyArea(LL_COORD, UR_COORD)
+
+        study_area = StudyArea(
+            LL_COORD, 
+            UR_COORD, 
+            calcFoliage=False,
+            calcCensus=True
+            )
         
         # 1. Extract parameters from GUI inputs (converted to meters)
         polar_res_meters = parameters['grid_spacing_m'] 
@@ -415,7 +423,41 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
                         f"Generating contours for {siren.name}..."
                     )
                 
+                # Calculate FEMA compliance (always do this if census data available)
+                try:
+                    if 'CENSUS' in study_area.rasters:
+                        if progress_signals:
+                            progress_signals.status_update.emit(
+                                f"Calculating FEMA compliance for {siren.name}..."
+                            )
+                        calculate_FEMA_compliance(siren, study_area)
+                    else:
+                        print(f"  > Skipping FEMA compliance - no census data loaded")
+                except Exception as e:
+                    print(f"  > Warning: FEMA compliance calculation failed: {e}")
+
+                # Generate contours for this siren
+                if progress_signals:
+                    progress_signals.status_update.emit(
+                        f"Generating contours for {siren.name}..."
+                    )
+
                 contourOut(siren)
+
+                # Generate FEMA overlay if requested
+                if generate_fema_overlay:
+                    try:
+                        if hasattr(siren, 'FEMA_compliance') and siren.FEMA_compliance is not None:
+                            if progress_signals:
+                                progress_signals.status_update.emit(
+                                    f"Generating FEMA overlay for {siren.name}..."
+                                )
+                            generate_fema_compliance_overlay(siren)
+                            print(f"  > FEMA overlay generated")
+                        else:
+                            print(f"  > Skipping FEMA overlay - compliance not calculated")
+                    except Exception as e:
+                        print(f"  > Warning: FEMA overlay generation failed: {e}")
             else:
                 print(f"  > WARNING: Siren {siren.name} created 0 analysis points.")
         
@@ -465,7 +507,7 @@ def get_study_area_corners(siren_list: List[Siren]):
     if not siren_list:
         raise ValueError("Siren list cannot be empty when calculating study area.")
 
-    PADDING_METERS = 4000
+    PADDING_METERS = 5000
     
     # 1. Determine the Min/Max Lat/Lon of all sirens
     min_lat = min(s.lat for s in siren_list)

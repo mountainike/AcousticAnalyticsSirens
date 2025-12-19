@@ -177,6 +177,7 @@ class SirenAnalysisApp(QMainWindow):
 
         # Load HTML and inject JS (The security fix)
         self.combined_html = self._load_html_content_from_file_system()
+
         self._setup_web_view()
 
         # Setup GUI elements 
@@ -460,6 +461,7 @@ class SirenAnalysisApp(QMainWindow):
             
             # Update source level file if siren type changed
             siren.source_level_file = self.SIREN_TYPE_FILES.get(siren.siren_type, 'default.csv')
+            siren.source_levels = siren._load_source_levels(siren.source_level_file)
             
             print(f"Updated Siren object: {siren}")
             self.update_status(f"Saved: {siren.name} at ({siren.lat:.6f}, {siren.lng:.6f})")
@@ -1093,7 +1095,7 @@ class SirenAnalysisApp(QMainWindow):
         self.humidity_input.setText(str(parameters.get("relative_humidity_pct", "50")))
         self.pressure_input.setText(str(parameters.get("atm_pressure_kpa", "101.325")))
         self.C0_input.setText(str(parameters.get("meteorological_factor", "3")))
-        
+
         # Load sirens
         sirens_list = case_data.get("sirens", [])
         if sirens_list:
@@ -1118,4 +1120,4 @@ class SirenAnalysisApp(QMainWindow):
         if ok and self.SIREN_TYPES:
             # Convert the list to JSON and send to JavaScript
             siren_types_json = json.dumps(self.SIREN_TYPES)
-            self._call_js_method('setSirenTypes', siren_types_json)    
+            self._call_js_method('setSirenTypes', siren_types_json)

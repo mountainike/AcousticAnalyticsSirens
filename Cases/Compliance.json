@@ -1,0 +1,25 @@
+{
+  "version": "1.0",
+  "case_name": "Compliance",
+  "sirens": [
+    {
+      "id": "f21a3fea-29e5-422c-9cab-bc357660c215",
+      "name": "New Siren 1",
+      "lat": 35.602035,
+      "lng": -82.550313,
+      "height": 50,
+      "sirenType": "Test_Source2",
+      "contour_file_path": null
+    }
+  ],
+  "parameters": {
+    "grid_spacing_m": 100.0,
+    "grid_height_m": 1.4,
+    "calc_distance_m": 5000.0,
+    "smallest_feature_acres": 7.0,
+    "temperature_c": 20.0,
+    "relative_humidity_pct": 50.0,
+    "atm_pressure_kpa": 101.325,
+    "meteorological_factor": 3.0
+  }
+}

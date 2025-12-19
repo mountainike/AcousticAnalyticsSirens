@@ -30,7 +30,8 @@ class CalculationWorker(QThread):
             self.siren_list, 
             self.parameters, 
             self.progress_signals,
-            cancel_flag=self.is_cancelled
+            cancel_flag=self.is_cancelled,
+            generate_fema_overlay=True
         )
     
     def is_cancelled(self):
