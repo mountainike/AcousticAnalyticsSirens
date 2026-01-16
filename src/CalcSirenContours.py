@@ -5,6 +5,7 @@ import GroundAtten
 import ScreeningAtten
 import AtmoAtten
 import csv
+import RectangularGrid
 from typing import List
 from SirenClass import Siren, AnalysisPoint, AcousticResult
 from geopy.distance import geodesic
@@ -13,7 +14,6 @@ from StudyArea_class import StudyArea
 from weightings import (AWeight, CWeight)
 from ContourLogic import generate_siren_contours as contourOut
 from PyQt6.QtCore import QObject, pyqtSignal
-from FEMA_compliance import calculate_FEMA_compliance, generate_fema_compliance_overlay
 
 # Conversion factor (Feet to Meters)
 FEET_TO_METERS = 0.3048
@@ -258,10 +258,78 @@ class ProgressSignals(QObject):
     calculation_complete = pyqtSignal(bool, str)
 
 
+def combine_siren_results(siren_list: List[Siren], mode: str) -> Siren:
+    """
+    Combines acoustic results from multiple sirens sharing the same grid.
+    
+    Args:
+        siren_list: List of Siren objects with completed calculations
+        mode: 'combined_max' or 'combined_sum'
+    
+    Returns:
+        A "virtual" Siren object with combined acoustic results
+    """
+    if not siren_list:
+        raise ValueError("Siren list cannot be empty")
+    
+    # Verify all sirens have the same number of analysis points
+    num_points = len(siren_list[0].analysis_points)
+    for siren in siren_list:
+        if len(siren.analysis_points) != num_points:
+            raise ValueError("All sirens must have the same number of analysis points for combined mode")
+    
+    print(f"\n{'='*60}")
+    print(f"Combining results from {len(siren_list)} sirens using '{mode}' method")
+    print(f"  Total analysis points: {num_points:,}")
+    
+    # Create a virtual siren to hold combined results
+    import copy
+    combined_siren = copy.copy(siren_list[0])
+    combined_siren.name = "Combined Contour"
+
+    # Copy the analysis points from the first siren (they're all the same)
+    combined_siren.analysis_points = siren_list[0].analysis_points
+    
+    # Initialize combined results list
+    combined_siren.acoustic_results = []
+    
+    # Combine results point by point
+    for point_idx in range(num_points):
+        # Extract dBC values from all sirens at this point
+        dbc_values = [siren.acoustic_results[point_idx][1] for siren in siren_list]
+        dba_values = [siren.acoustic_results[point_idx][0] for siren in siren_list]
+        
+        if mode == 'combined_max':
+            # Maximum value at each point
+            combined_dbc = max(dbc_values)
+            combined_dba = max(dba_values)
+        
+        elif mode == 'combined_sum':
+            # Energy summation: 10*log10(sum(10^(dB/10)))
+            combined_dbc = 10 * np.log10(sum(10**(dbc/10) for dbc in dbc_values))
+            combined_dba = 10 * np.log10(sum(10**(dba/10) for dba in dba_values))
+        
+        else:
+            raise ValueError(f"Unknown combination mode: {mode}")
+        
+        combined_siren.acoustic_results.append((combined_dba, combined_dbc))
+    
+    # Calculate statistics
+    all_dbc = [result[1] for result in combined_siren.acoustic_results]
+    min_dbc = min(all_dbc)
+    max_dbc = max(all_dbc)
+    avg_dbc = np.mean(all_dbc)
+    
+    print(f"  Combined dBC range: {min_dbc:.1f} to {max_dbc:.1f} (avg: {avg_dbc:.1f})")
+    print(f"{'='*60}\n")
+    
+    return combined_siren
+
+
 def CalcSirens(siren_list: List[Siren], parameters: dict, 
                progress_signals: ProgressSignals = None, 
                cancel_flag: callable = None,
-               generate_fema_overlay: bool = False):
+               generate_fema_overlay=False):
     """
     Orchestrates the analysis process for a list of Siren objects.
     This function will be run in a separate QThread.
@@ -296,7 +364,7 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
             LL_COORD, 
             UR_COORD, 
             calcFoliage=False,
-            calcCensus=True
+            calcCensus=False
             )
         
         # 1. Extract parameters from GUI inputs (converted to meters)
@@ -307,6 +375,24 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
         relhum = parameters['relative_humidity_pct']
         atm_press = parameters['atm_pressure_kpa']
         C0 = parameters['meteorlogical_factor']
+        contour_mode = parameters.get('contour_mode', 'individual')  # Default to 'individual' if not specified
+
+        # Create shared rectangular grid if in combined mode
+        shared_grid = None
+        if contour_mode in ['combined_max', 'combined_sum']:
+            if progress_signals:
+                progress_signals.status_update.emit("Creating shared rectangular grid...")
+            
+            from RectangularGrid import create_rectangular_grid
+            calc_LL, calc_UR = get_calculation_bounds(siren_list, max_distance_meters)
+
+            shared_grid = create_rectangular_grid(
+                lower_left=calc_LL,
+                upper_right=calc_UR,
+                grid_spacing_m=polar_res_meters,
+                grid_height_m=grid_height_meters
+            )
+            print(f"Shared rectangular grid created: {len(shared_grid)} points")
 
         siren_counter = 0
         total_sirens = len(siren_list)
@@ -331,14 +417,19 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
 
             src = [siren.lat, siren.lng, siren.height_ft * FEET_TO_METERS]
             src_hgt = siren.height_ft * FEET_TO_METERS
-            # A. Create the polar grid (populates siren.analysis_points)
+            
+            # Create or assign analysis grid based on contour mode
             if progress_signals:
                 progress_signals.status_update.emit(
                     f"Creating analysis grid for {siren.name}..."
                 )
             
-            # Create the grid of analysis points for this siren
-            siren.create_polar_grid(polar_res_meters, grid_height_meters, max_distance_meters)
+            if contour_mode == 'individual':
+                # Individual mode: each siren creates its own polar grid
+                siren.create_polar_grid(polar_res_meters, grid_height_meters, max_distance_meters)
+            else:
+                # Combined mode: use the shared rectangular grid
+                siren.analysis_points = shared_grid
 
             # Pre-compute distances
             siren.precompute_distances(study_area)
@@ -409,6 +500,7 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
                     )
                     siren.acoustic_results.append(result)
 
+
                 # Final progress update for this siren (100% complete)
                 if progress_signals:
                     progress_signals.progress_update.emit(
@@ -416,50 +508,38 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
                     )
                 
                 print(f"  > Results stored: {len(siren.acoustic_results)} results.")
-                
-                # Generate contours for this siren
-                if progress_signals:
-                    progress_signals.status_update.emit(
-                        f"Generating contours for {siren.name}..."
-                    )
-                
-                # Calculate FEMA compliance (always do this if census data available)
-                try:
-                    if 'CENSUS' in study_area.rasters:
-                        if progress_signals:
-                            progress_signals.status_update.emit(
-                                f"Calculating FEMA compliance for {siren.name}..."
-                            )
-                        calculate_FEMA_compliance(siren, study_area)
-                    else:
-                        print(f"  > Skipping FEMA compliance - no census data loaded")
-                except Exception as e:
-                    print(f"  > Warning: FEMA compliance calculation failed: {e}")
 
-                # Generate contours for this siren
-                if progress_signals:
-                    progress_signals.status_update.emit(
-                        f"Generating contours for {siren.name}..."
-                    )
+                # Generate contours (only in individual mode - combined mode handled after loop)
+                if contour_mode == 'individual':
+                    if progress_signals:
+                        progress_signals.status_update.emit(
+                            f"Generating contours for {siren.name}..."
+                        )
 
-                contourOut(siren)
-
-                # Generate FEMA overlay if requested
-                if generate_fema_overlay:
-                    try:
-                        if hasattr(siren, 'FEMA_compliance') and siren.FEMA_compliance is not None:
-                            if progress_signals:
-                                progress_signals.status_update.emit(
-                                    f"Generating FEMA overlay for {siren.name}..."
-                                )
-                            generate_fema_compliance_overlay(siren)
-                            print(f"  > FEMA overlay generated")
-                        else:
-                            print(f"  > Skipping FEMA overlay - compliance not calculated")
-                    except Exception as e:
-                        print(f"  > Warning: FEMA overlay generation failed: {e}")
+                    acoustic_features = contourOut(siren) #Acoustic contours
             else:
                 print(f"  > WARNING: Siren {siren.name} created 0 analysis points.")
+        
+        # Generate combined contours if in combined mode
+        if contour_mode in ['combined_max', 'combined_sum']:
+            if progress_signals:
+                progress_signals.status_update.emit(
+                    f"Generating combined contours ({contour_mode})..."
+                )
+            
+            print(f"\n=== Generating Combined Contours ===")
+            
+            # Combine results from all sirens
+            combined_siren = combine_siren_results(siren_list, contour_mode)
+
+            # Set a fixed filename for the combined contour (avoids hash generation)
+            combined_siren.fixed_filename = 'GIS_out\\Combined_Contours'
+
+            # Generate contour for the combined results
+            acoustic_features = contourOut(combined_siren)
+            
+            print(f"  > Combined contour generated successfully")
+            print(f"====================================\n")
         
         print("CALCULATION ENGINE FINISHED")
         
@@ -491,7 +571,6 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
         
         return False
 
-
 def get_study_area_corners(siren_list: List[Siren]):
     """
     Calculates the minimum bounding box encompassing all sirens, then expands 
@@ -507,7 +586,7 @@ def get_study_area_corners(siren_list: List[Siren]):
     if not siren_list:
         raise ValueError("Siren list cannot be empty when calculating study area.")
 
-    PADDING_METERS = 5000
+    PADDING_METERS = 10000
     
     # 1. Determine the Min/Max Lat/Lon of all sirens
     min_lat = min(s.lat for s in siren_list)
@@ -541,6 +620,42 @@ def get_study_area_corners(siren_list: List[Siren]):
     print(f"Study Area calculated: LL={lower_left}, UR={upper_right}")
     return lower_left, upper_right
 
+def get_calculation_bounds(siren_list: List[Siren], max_distance_m: float):
+    """
+    Calculates the bounding box for acoustic calculations based on siren locations
+    and the user-specified calculation distance.
+    
+    This creates a tighter bound than the study area, respecting the "Calculation Distance"
+    parameter from the GUI.
+
+    Args:
+        siren_list (List[Siren]): List of Siren objects.
+        max_distance_m (float): Maximum calculation distance in meters (from GUI).
+
+    Returns:
+        Tuple[Tuple[float, float], Tuple[float, float]]: 
+            (Lower-Left [Lon, Lat], Upper-Right [Lon, Lat])
+    """
+    if not siren_list:
+        raise ValueError("Siren list cannot be empty when calculating bounds.")
+    
+    # Start with the envelope of all siren locations
+    min_lat = min(s.lat for s in siren_list)
+    max_lat = max(s.lat for s in siren_list)
+    min_lon = min(s.lng for s in siren_list)
+    max_lon = max(s.lng for s in siren_list)
+    
+    # Expand from each corner to ensure full coverage
+    north_point = geodesic(meters=max_distance_m).destination(Point(max_lat, max_lon), 0)
+    south_point = geodesic(meters=max_distance_m).destination(Point(min_lat, min_lon), 180)
+    east_point = geodesic(meters=max_distance_m).destination(Point(max_lat, max_lon), 90)
+    west_point = geodesic(meters=max_distance_m).destination(Point(min_lat, min_lon), 270)
+    
+    lower_left = (west_point.longitude, south_point.latitude)
+    upper_right = (east_point.longitude, north_point.latitude)
+    
+    print(f"Calculation bounds (max distance={max_distance_m}m): LL={lower_left}, UR={upper_right}")
+    return lower_left, upper_right
 
 def load_siren_data(siren_file):
     try:

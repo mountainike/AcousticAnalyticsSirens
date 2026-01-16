@@ -1,18 +1,16 @@
 """
-Alternative Census Fetcher using Census Cartographic Boundary API
-==================================================================
+Census Fetcher using Census Bureau API
+=======================================
 
-This version avoids downloading large TIGER/Line shapefiles by using
-the Census Bureau's Cartographic Boundary Files API which provides
-simplified geometries suitable for mapping.
+Fetches census block data with population and returns as GeoDataFrame.
 
-Advantages:
-- Smaller file sizes (cartographic boundaries vs detailed TIGER/Line)
-- Faster downloads
-- Direct GeoJSON support (no shapefile parsing needed)
+Uses Census Bureau API for both population data and geometries:
+- Census API: Population counts by block
+- TIGERweb REST API: Block geometries (GeoJSON)
 
-Trade-off:
-- Slightly less detailed boundaries (but sufficient for 10m rasterization)
+Returns exact census block boundaries without rasterization,
+providing accurate population density values for FEMA compliance
+and other spatial analyses.
 """
 
 import os
@@ -20,30 +18,29 @@ import time
 import json
 import requests
 import numpy as np
-import rasterio
-from rasterio.transform import from_bounds
-from rasterio.features import rasterize
 from pathlib import Path
 from shapely.geometry import shape, box
+import geopandas as gpd
+import pickle
 
 
 class CensusFetcherAPI:
     """
-    Alternative fetcher using Census API for geometries instead of TIGER/Line shapefiles.
+    Fetches census block data from Census Bureau API and returns as GeoDataFrame.
+    
+    Provides exact census block boundaries with population density for spatial analysis.
+    Uses R-tree spatial indexing for efficient point-in-polygon queries.
     """
     
-    def __init__(self, cache_dir='tiffFiles', resolution_m=10):
+    def __init__(self, cache_dir='tiffFiles'):
         """
         Initialize the Census fetcher.
         
         Args:
-            cache_dir: Directory for caching downloaded/rasterized data
-            resolution_m: Target raster resolution in meters (default 10m)
+            cache_dir: Directory for caching downloaded census data (pickle files)
         """
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(exist_ok=True)
-        
-        self.resolution_m = resolution_m
         
         # Census API endpoints
         self.census_api_base = "https://api.census.gov/data"
@@ -56,26 +53,35 @@ class CensusFetcherAPI:
         self.session = requests.Session()
         self.timeout = 120
     
-    def fetch_population_density(self, lower_left, upper_right, output_filename):
+    
+    def fetch_census_geodataframe(self, lower_left, upper_right, cache_filename=None):
         """
-        Fetch census block population data and create density raster.
+        Fetch census block population data and return as GeoDataFrame.
         
-        Uses Census API for both geometries and population data.
+        This is the preferred method for FEMA compliance calculations as it
+        provides exact census block boundaries without rasterization artifacts.
         
         Args:
             lower_left: (lon, lat) tuple for southwest corner
             upper_right: (lon, lat) tuple for northeast corner
-            output_filename: Filename for output GeoTIFF
+            cache_filename: Optional filename for caching (pickle format, e.g., 'census.pkl')
         
         Returns:
-            str: Full path to the cached/generated density raster
+            geopandas.GeoDataFrame: Census blocks with columns:
+                - geometry: Block boundary polygon (Shapely Polygon)
+                - geoid: 15-digit census block ID
+                - population: Number of people
+                - density: People per square mile
+                - area_land_sqm: Land area in square meters
+                - area_water_sqm: Water area in square meters
         """
-        output_path = self.cache_dir / output_filename
-        
-        # Check cache first
-        if output_path.exists():
-            print(f"✅ Using cached census density data: {output_filename}")
-            return str(output_path)
+        # Check cache if filename provided
+        if cache_filename:
+            cache_path = self.cache_dir / cache_filename
+            if cache_path.exists():
+                print(f"✅ Using cached census GeoDataFrame: {cache_filename}")
+                with open(cache_path, 'rb') as f:
+                    return pickle.load(f)
         
         west, south = lower_left
         east, north = upper_right
@@ -85,7 +91,7 @@ class CensusFetcherAPI:
         area_km2 = width_km * height_km
         
         print(f"\n{'='*60}")
-        print(f"Census Population Density Request (API Method)")
+        print(f"Census Population Density Request (GeoDataFrame)")
         print(f"Area: {width_km:.1f} km × {height_km:.1f} km ({area_km2:.0f} km²)")
         print(f"Bounds: ({west:.4f}, {south:.4f}) to ({east:.4f}, {north:.4f})")
         print(f"{'='*60}\n")
@@ -124,13 +130,25 @@ class CensusFetcherAPI:
             print(f"   Max: {np.max(densities):.1f} people/sq mi")
             print(f"   Blocks with population: {len(densities)}/{len(blocks)}")
         
-        # Step 4: Rasterize to 10m grid
-        print(f"\nStep 4: Rasterizing to {self.resolution_m}m grid...")
-        self._rasterize_density(blocks, lower_left, upper_right, str(output_path))
+        # Step 4: Convert to GeoDataFrame
+        print("\nStep 4: Creating GeoDataFrame with spatial index...")
+        gdf = gpd.GeoDataFrame(blocks, crs='EPSG:4326')
         
-        print(f"✅ Census density raster saved: {output_path}\n")
+        # GeoDataFrame automatically builds spatial index on first spatial query
+        # Force index creation now for performance
+        _ = gdf.sindex
         
-        return str(output_path)
+        print(f"✅ Census GeoDataFrame created: {len(gdf)} blocks")
+        print(f"   Spatial index: R-tree with {len(gdf)} geometries\n")
+        
+        # Cache if filename provided
+        if cache_filename:
+            cache_path = self.cache_dir / cache_filename
+            with open(cache_path, 'wb') as f:
+                pickle.dump(gdf, f)
+            print(f"   Cached to: {cache_path}\n")
+        
+        return gdf
     
     def _geocode_point(self, lon, lat):
         """
@@ -342,7 +360,8 @@ class CensusFetcherAPI:
             blocks = []
             matched = 0
             unmatched_geoids = []
-            
+            zero_pop_blocks = 0 
+
             for feature in features:
                 props = feature['properties']
                 geoid = props.get('GEOID')
@@ -350,17 +369,20 @@ class CensusFetcherAPI:
                 if not geoid:
                     continue
                 
-                if geoid not in pop_lookup:
-                    unmatched_geoids.append(geoid)
-                    continue
-                
-                matched += 1
+                # Check if this GEOID is in our population data and if it isn't, assume zero population
+                if geoid in pop_lookup:
+                    population = pop_lookup[geoid]
+                    matched += 1
+                else:
+                    population = 0  # Assume zero population
+                    zero_pop_blocks += 1
+                            
                 geom = shape(feature['geometry'])
                 
                 blocks.append({
                     'geoid': geoid,
                     'geometry': geom,
-                    'population': pop_lookup[geoid],
+                    'population': population,
                     'area_land_sqm': float(props.get('AREALAND', 0)),
                     'area_water_sqm': float(props.get('AREAWATER', 0)),
                     'density': 0.0  # Will be calculated
@@ -395,83 +417,6 @@ class CensusFetcherAPI:
             
             block['density'] = population / area_sqmi if area_sqmi > 0 else 0.0
     
-    def _rasterize_density(self, blocks, lower_left, upper_right, output_path):
-        """Rasterize census blocks with density values to a GeoTIFF."""
-        west, south = lower_left
-        east, north = upper_right
-        
-        # Calculate raster dimensions
-        avg_lat = (south + north) / 2
-        meters_per_deg_lon = 111320 * np.cos(np.radians(avg_lat))
-        meters_per_deg_lat = 111320
-        
-        width_pixels = int((east - west) * meters_per_deg_lon / self.resolution_m)
-        height_pixels = int((north - south) * meters_per_deg_lat / self.resolution_m)
-        
-        print(f"   Raster dimensions: {width_pixels} × {height_pixels} pixels")
-        
-        # Create transform
-        transform = from_bounds(west, south, east, north, width_pixels, height_pixels)
-        
-        # Prepare shapes for rasterization
-        shapes = [
-            (block['geometry'], block['density'])
-            for block in blocks
-            if block['density'] > 0
-        ]
-        
-        if not shapes:
-            print("   Warning: No blocks with population")
-            density_array = np.zeros((height_pixels, width_pixels), dtype=np.float32)
-        else:
-            print(f"   Rasterizing {len(shapes)} populated blocks...")
-            density_array = rasterize(
-                shapes,
-                out_shape=(height_pixels, width_pixels),
-                transform=transform,
-                fill=0,
-                dtype=np.float32,
-                all_touched=False
-            )
-        
-        # Write to GeoTIFF
-        profile = {
-            'driver': 'GTiff',
-            'dtype': np.float32,
-            'width': width_pixels,
-            'height': height_pixels,
-            'count': 1,
-            'crs': 'EPSG:4326',
-            'transform': transform,
-            'compress': 'lzw',
-            'nodata': -9999.0
-        }
-        
-        with rasterio.open(output_path, 'w', **profile) as dst:
-            dst.write(density_array, 1)
-            
-            # Add metadata
-            dst.update_tags(
-                DATA_SOURCE='US Census Bureau',
-                CENSUS_YEAR=self.census_year,
-                METHOD='Census API + TIGERweb geometries',
-                RESOLUTION_METERS=str(self.resolution_m),
-                UNITS='people per square mile',
-                CREATION_DATE=time.strftime('%Y-%m-%d %H:%M:%S')
-            )
-        
-        # Report statistics
-        with rasterio.open(output_path) as verify:
-            data = verify.read(1)
-            populated = data[data > 0]
-            
-            file_size_mb = os.path.getsize(output_path) / (1024 * 1024)
-            
-            print(f"   ✅ Rasterization complete")
-            print(f"   File size: {file_size_mb:.1f} MB")
-            
-            if len(populated) > 0:
-                print(f"   Density range: {np.min(populated):.1f} to {np.max(populated):.1f} people/sq mi")
     
     def _calculate_dimensions_km(self, lower_left, upper_right):
         """Calculate bounding box dimensions in kilometers."""
@@ -488,7 +433,7 @@ class CensusFetcherAPI:
 
 # Example usage
 if __name__ == '__main__':
-    print("Testing API-based Census Fetcher\n")
+    print("Testing GeoDataFrame-based Census Fetcher\n")
     
     fetcher = CensusFetcherAPI(cache_dir='test_census_api')
     
@@ -497,24 +442,39 @@ if __name__ == '__main__':
     upper_right = (-82.53, 35.62)
     
     try:
-        result = fetcher.fetch_population_density(
+        gdf = fetcher.fetch_census_geodataframe(
             lower_left,
             upper_right,
-            'test_asheville_api.tif'
+            cache_filename='test_asheville.pkl'
         )
         
-        print(f"\n✅ SUCCESS: {result}")
+        print(f"\n✅ SUCCESS: Loaded {len(gdf)} census blocks")
+        print(f"\nGeoDataFrame columns: {list(gdf.columns)}")
+        print(f"\nFirst few blocks:")
+        print(gdf[['geoid', 'population', 'density']].head())
         
-        # Analyze
-        with rasterio.open(result) as src:
-            data = src.read(1)
-            
-            high_density = np.sum(data >= 2000)
-            low_density = np.sum((data > 0) & (data < 2000))
-            
-            print(f"\nFEMA Threshold Analysis:")
-            print(f"  High density (≥2000/sq mi): {100*high_density/data.size:.1f}%")
-            print(f"  Low density (<2000/sq mi):  {100*low_density/data.size:.1f}%")
+        # FEMA Threshold Analysis
+        high_density = len(gdf[gdf['density'] >= 2000])
+        low_density = len(gdf[(gdf['density'] > 0) & (gdf['density'] < 2000)])
+        
+        print(f"\nFEMA Threshold Analysis:")
+        print(f"  High density blocks (≥2000/sq mi): {high_density}")
+        print(f"  Low density blocks (<2000/sq mi):  {low_density}")
+        
+        # Test point-in-polygon query
+        from shapely.geometry import Point
+        test_point = Point(-82.55, 35.60)
+        
+        # Find which block contains this point
+        matches = gdf[gdf.contains(test_point)]
+        if not matches.empty:
+            block = matches.iloc[0]
+            print(f"\nTest point query at (-82.55, 35.60):")
+            print(f"  Block GEOID: {block['geoid']}")
+            print(f"  Population: {block['population']}")
+            print(f"  Density: {block['density']:.1f} people/sq mi")
+        else:
+            print(f"\nTest point at (-82.55, 35.60) not in any census block")
         
     except Exception as e:
         print(f"\n❌ FAILED: {e}")

@@ -17,41 +17,81 @@ def generate_siren_contours(
     contour_band: str = 'dBC',
     resolution_m: float = 20.0,
     buffer_m: float = 100.0,
-    levels: List[float] = list(range(40, 139, 5))
+    levels: List[float] = None,
+    fema_threshold: float = 0.5
 ) -> List[Dict[str, Any]]:
     """
     Orchestrates the entire process: extracts data from the Siren object, 
-    interpolates acoustic results onto a grid, and generates GeoJSON/Shapefile contours.
+    interpolates acoustic results OR FEMA compliance onto a grid, and generates 
+    GeoJSON/Shapefile contours.
+    
+    For FEMA mode: Generates BOTH compliant and non-compliant contours.
 
     Args:
-        siren (Siren): The fully populated Siren object (must have analysis_points and acoustic_results).
-        contour_band (str): The acoustic band to contour ('dBA' or 'dBC').
+        siren (Siren): The fully populated Siren object (must have analysis_points 
+                       and acoustic_results OR FEMA_compliance).
+        contour_band (str): The data type to contour:
+                           - 'dBA' or 'dBC' for acoustic contours
+                           - 'fema' for FEMA compliance contours
         resolution_m (float): Spacing between grid points for interpolation (e.g., 20.0 m).
         buffer_m (float): Extra padding around the data extent in meters.
-        levels (List[float]): The contour levels (e.g., [50, 55, 60 dBA]).
+        levels (List[float]): The contour levels. For acoustics, defaults to range(40, 139, 5).
+                             For FEMA, defaults to [fema_threshold].
+        fema_threshold (float): Threshold value for FEMA contours (default 0.5).
+                               Higher values = more conservative (tighter around known values).
 
     Returns:
         List[Dict[str, Any]]: List of GeoJSON-compatible feature dictionaries.
+                             For FEMA mode, includes both compliant and non-compliant features.
     """
-    if siren.analysis_points is None or siren.acoustic_results is None:
-        raise ValueError("Siren object must have analysis_points and acoustic_results populated before contouring.")
     
-    if len(siren.analysis_points) != len(siren.acoustic_results):
-        raise ValueError("The number of analysis points and acoustic results must match.")
-
-    # 1. --- Prepare Data Arrays ---
+    # 1. --- Determine what data to extract ---
+    if contour_band.lower() == 'fema':
+        # FEMA compliance mode
+        if not hasattr(siren, 'FEMA_compliance') or siren.FEMA_compliance is None:
+            raise ValueError(
+                f"Siren '{siren.name}' does not have FEMA compliance calculated. "
+                "Run calculate_FEMA_compliance() first."
+            )
+        
+        z_values = siren.FEMA_compliance.astype(float)
+        
+        # Default levels for FEMA: single threshold
+        if levels is None:
+            levels = [fema_threshold]
+        
+        print(f"\nGenerating FEMA compliance contours for Siren: {siren.name}")
+        print(f"  Threshold: {fema_threshold}")
+        print(f"  Will generate both compliant and non-compliant contours")
+        
+    else:
+        # Acoustic mode (existing logic)
+        if siren.analysis_points is None or siren.acoustic_results is None:
+            raise ValueError(
+                "Siren object must have analysis_points and acoustic_results "
+                "populated before contouring."
+            )
+        
+        if len(siren.analysis_points) != len(siren.acoustic_results):
+            raise ValueError("The number of analysis points and acoustic results must match.")
+        
+        # Determine which acoustic result to contour (dBA=0, dBC=1)
+        z_index = 0 if contour_band.upper() == 'DBA' else 1
+        z_values = np.array([r[z_index] for r in siren.acoustic_results])
+        
+        # Default levels for acoustics
+        if levels is None:
+            levels = list(range(40, 139, 5))
+        
+        print(f"\nStarting contour generation for Siren: {siren.name} ({contour_band}).")
+    
+    # 2. --- Prepare Data Arrays ---
     
     # Siren.analysis_points is (Lat, Lon, Z_AGL). Extraction ensures (Lon, Lat) order for pyproj.
     lon_points = np.array([p[1] for p in siren.analysis_points])  # Extract Longitude
     lat_points = np.array([p[0] for p in siren.analysis_points])  # Extract Latitude
     
-    # Determine which acoustic result to contour (dBA=0, dBC=1)
-    z_index = 0 if contour_band.upper() == 'DBA' else 1
-    z_values = np.array([r[z_index] for r in siren.acoustic_results])
-    
-    print(f"\nStarting contour generation for Siren: {siren.name} ({contour_band}).")
-    
-    # 2. --- Interpolate to UTM Grid ---
+    # 3. --- Interpolate to UTM Grid ---
     
     utm_grid_x, utm_grid_y, interpolated_z, utm_crs = interpolate_to_utm_grid(
         lon_points=lon_points, 
@@ -61,26 +101,78 @@ def generate_siren_contours(
         buffer_m=buffer_m
     )
     
-    # 3. --- Generate and Write Contours ---
-    
-    # Use the siren's unique filename generator for consistent file naming
-    output_base_name = f"{siren.generate_unique_filename()}_{contour_band.lower()}"
-    
     # Ensure CRS is passed as a string representation (e.g., 'EPSG:32617')
-    crs_string = utm_crs.to_string() 
+    crs_string = utm_crs.to_string()
     
-    features = output_contours_to_gis_v3_10(
-        grid_x=utm_grid_x, 
-        grid_y=utm_grid_y, 
-        grid_z=interpolated_z, 
-        levels=levels,
-        input_crs=crs_string, 
-        output_base_name=output_base_name,
-        min_area_sq_meters=0.0
-    )
+    all_features = []
+    
+    # 4. --- Generate and Write Contours ---
+    
+    if contour_band.lower() == 'fema':
+        # Generate NON-COMPLIANT contours (areas where compliance = 0)
+        # Invert values but preserve -999 edge markers to avoid false positives
+        inverted_grid = np.where(
+            interpolated_z == -999.0,  # Where we have no data
+            -999.0,                     # Keep as -999 (will be excluded from contours)
+            1.0 - interpolated_z        # Otherwise invert: 0->1, 1->0
+        )
+        
+        output_base_name = f"{siren.generate_unique_filename()}_fema_noncompliant"
+        
+        features_noncompliant = output_contours_to_gis_v3_10(
+            grid_x=utm_grid_x, 
+            grid_y=utm_grid_y, 
+            grid_z=inverted_grid,  # Inverted with edge preservation
+            levels=levels,
+            input_crs=crs_string, 
+            output_base_name=output_base_name,
+            min_area_sq_meters=0.0
+        )
+        
+        # Tag features as non-compliant
+        for feat in features_noncompliant:
+            feat['properties']['FEMA_TYPE'] = 'NON_COMPLIANT'
+        
+        all_features.extend(features_noncompliant)
+        
+        # Generate COMPLIANT contours (areas where compliance = 1)
+        output_base_name = f"{siren.generate_unique_filename()}_fema_compliant"
+        
+        features_compliant = output_contours_to_gis_v3_10(
+            grid_x=utm_grid_x, 
+            grid_y=utm_grid_y, 
+            grid_z=interpolated_z,  # Not inverted: 1=compliant, 0=non-compliant
+            levels=levels,
+            input_crs=crs_string, 
+            output_base_name=output_base_name,
+            min_area_sq_meters=0.0
+        )
+        
+        # Tag features as compliant
+        for feat in features_compliant:
+            feat['properties']['FEMA_TYPE'] = 'COMPLIANT'
+        
+        all_features.extend(features_compliant)
+        
+        print(f"Generated {len(features_noncompliant)} non-compliant + "
+              f"{len(features_compliant)} compliant features")
+        
+    else:
+        # Acoustic mode - single contour generation
+        output_base_name = f"{siren.generate_unique_filename()}_{contour_band.lower()}"
+        
+        all_features = output_contours_to_gis_v3_10(
+            grid_x=utm_grid_x, 
+            grid_y=utm_grid_y, 
+            grid_z=interpolated_z, 
+            levels=levels,
+            input_crs=crs_string, 
+            output_base_name=output_base_name,
+            min_area_sq_meters=0.0
+        )
     
     print(f"Contour generation complete for {siren.name}.")
-    return features
+    return all_features
 
 def interpolate_to_utm_grid(
     lon_points: np.ndarray, 

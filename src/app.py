@@ -1,6 +1,3 @@
-# --- WARNING: SAVE AS app.py ---
-
-import sys
 import os
 import json
 import pandas as pd
@@ -11,12 +8,13 @@ from csv_importer import SmartCSVImporter
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QDockWidget, QWidget, QVBoxLayout, 
     QPushButton, QLabel, QLineEdit, QComboBox, QMessageBox, QFileDialog, 
-    QTabWidget, QFormLayout, QHBoxLayout, QMenu, QSpinBox, QGroupBox, QFrame
+    QTabWidget, QFormLayout, QHBoxLayout, QMenu, QSpinBox, QDoubleSpinBox,
+    QGroupBox, QFrame
 )
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtCore import QUrl, QObject, pyqtSlot, QThread, pyqtSignal, Qt, QPoint, QTimer
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWebChannel import QWebChannel
 from bridge import WebChannelBridge # Import the communication bridge
 from SirenClass import Siren # Import the Siren class
@@ -184,6 +182,7 @@ class SirenAnalysisApp(QMainWindow):
         self._setup_dockable_panels() 
         self._setup_status_bar()
         self._setup_menu_bar()
+        self.contour_mode = self._get_current_contour_mode()
         self._setup_channel()       
         
     def _load_html_content_from_file_system(self):
@@ -345,8 +344,12 @@ class SirenAnalysisApp(QMainWindow):
         self.grid_height_input = QLineEdit("1.4")
         calc_layout.addRow("Grid Height (meters):", self.grid_height_input)
 
-        self.calc_distance_input = QLineEdit("5000")
-        calc_layout.addRow("Calc Distance (meters):", self.calc_distance_input)
+        self.calc_distance_input = QDoubleSpinBox()
+        self.calc_distance_input.setRange(100, 9000)  # Min: 100m, Max: 9000m
+        self.calc_distance_input.setValue(5000)
+        self.calc_distance_input.setDecimals(0)  # Whole numbers only
+        self.calc_distance_input.setSuffix(" m")
+        calc_layout.addRow("Max Calc Dist. (meters):", self.calc_distance_input)
         
         self.feature_size_input = QLineEdit("7")
         calc_layout.addRow("Smallest Feature (acres):", self.feature_size_input)
@@ -424,9 +427,13 @@ class SirenAnalysisApp(QMainWindow):
         try:
             with open(geojson_filepath, 'r') as f:
                 geojson_string = f.read()
-            
-            # Send to JavaScript
-            self._call_js_method('displayContours', geojson_string, siren.id, siren.name)
+
+            # Send to JavaScript - handle combined contours (None) vs individual
+            if siren is None:
+                self._call_js_method('displayContours', geojson_string, 'combined_contours', 'Combined Contours')
+            else:
+                self._call_js_method('displayContours', geojson_string, siren.id, siren.name)
+
             self.update_status(f"Contours displayed: {os.path.basename(geojson_filepath)}")
             print(f"✅ Loaded contours from: {geojson_filepath}")
         except FileNotFoundError:
@@ -656,16 +663,26 @@ class SirenAnalysisApp(QMainWindow):
         self._call_js_method('clearContours')
         self.update_status("Clearing old contours...")
 
+        import glob
+        old_contour_files = glob.glob("GIS_Out\\*_dbc.geojson")
+        for file_path in old_contour_files:
+            try:
+                os.remove(file_path)
+                print(f"Deleted old contour file: {file_path}")
+            except Exception as e:
+                print(f"Warning: Could not delete {file_path}: {e}")
+
         # Gather parameters from GUI inputs
         parameters = {
             "grid_spacing_m": float(self.grid_spacing_input.text()),
-            "calc_distance_m": float(self.calc_distance_input.text()),
+            "calc_distance_m": float(self.calc_distance_input.value()),
             "grid_height_m": float(self.grid_height_input.text()),
             "smallest_feature_ac": float(self.feature_size_input.text()),
             "temperature_c": float(self.temperature_input.text()),
             "relative_humidity_pct": float(self.humidity_input.text()),
             "atm_pressure_kpa": float(self.pressure_input.text()),
-            "meteorlogical_factor": float(self.C0_input.text())
+            "meteorlogical_factor": float(self.C0_input.text()),
+            'contour_mode': self.contour_mode
         }        
         
         self.update_status(f"Starting calculation for {len(self.siren_objects)} sirens...")
@@ -694,20 +711,28 @@ class SirenAnalysisApp(QMainWindow):
         # Load and display the generated contours
         print(f"\n=== Loading Contours ===")
         contours_loaded = 0
-        for siren in self.siren_objects:
-            # Generate the expected filename
-            base_filename = siren.generate_unique_filename()
-            geojson_path = f"{base_filename}_dbc.geojson"
-            
-            print(f"Looking for contour file: {geojson_path}")
-            
-            if os.path.exists(geojson_path):
-                print(f"✅ Found contour file, loading...")
-                siren.contour_file_path = geojson_path  # Store it
-                self._load_and_send_contours_to_map(geojson_path, siren)
-                contours_loaded += 1
-            else:
-                print(f"❌ Contour file not found: {geojson_path}")
+
+        if self.contour_mode in ['combined_max', 'combined_sum']:
+            # Combined mode: only load the combined contour file
+            combined_filename = "GIS_Out\\Combined_Contours_dbc.geojson"
+            if os.path.exists(combined_filename):
+                self._load_and_send_contours_to_map(combined_filename, None)
+                contours_loaded = 1
+        else:
+            for siren in self.siren_objects:
+                # Generate the expected filename
+                base_filename = siren.generate_unique_filename()
+                geojson_path = f"{base_filename}_dbc.geojson"
+                
+                print(f"Looking for contour file: {geojson_path}")
+                
+                if os.path.exists(geojson_path):
+                    print(f"✅ Found contour file, loading...")
+                    siren.contour_file_path = geojson_path  # Store it
+                    self._load_and_send_contours_to_map(geojson_path, siren)
+                    contours_loaded += 1
+                else:
+                    print(f"❌ Contour file not found: {geojson_path}")
         
         print(f"=========================\n")
 
@@ -835,44 +860,83 @@ class SirenAnalysisApp(QMainWindow):
 
     def _export_contours(self, file_path):
         """
-        Reads a list of GeoJSON contour files, concatenates them into a single 
-        GeoDataFrame, and saves the result as a multi-element ESRI Shapefile.
+        Exports contour files as ESRI Shapefiles to the selected directory.
+        Handles both individual siren contours and combined contours.
+        Also exports all siren locations as a single point shapefile.
 
         Args:
-            file_path (str): The full path and filename chosen by the user (e.g., 'C:/export/contours.shp').
-            siren_files (list): A list of local paths to the GeoJSON contour files.
-            selected_filter (str): The selected file extension
+            file_path (str): The directory path chosen by the user.
         """
         
-        if not self.siren_objects[0].contour_file_path:
-            QMessageBox.warning(self, "Export Error", "File list is empty. No GeoJSON files provided for export.")
-            return False
+        print("--- Starting Contour Export ---")
         
-        print("--- Starting Contour Consolidation ---")
-        
-        extension = 'ESRI Shapefile'
-
         try:
+            from shapely.geometry import Point
+            
             exported_count = 0
             
-            # Copy all contour files to the selected directory
-            for siren in self.siren_objects:
-                geojson_path = siren.contour_file_path
+            # Check if we're in combined mode
+            if self.contour_mode in ['combined_max', 'combined_sum']:
+                # Combined mode: export the single combined contour
+                combined_geojson = os.path.join('GIS_out', 'Combined_Contours_dbc.geojson')
                 
-                if os.path.exists(geojson_path):
-                    # Create the shapefile from the geojson
-                    export_filename = str(siren.name)+".shp"
+                if os.path.exists(combined_geojson):
+                    export_filename = "Combined_Contours.shp"
                     export_path = os.path.join(file_path, export_filename)
-                    gdf = gpd.read_file(siren.contour_file_path)
-                    gdf.to_file(export_path)
-                    exported_count += 1
+                    gdf = gpd.read_file(combined_geojson)
+                    gdf.to_file(export_path, driver='ESRI Shapefile')
+                    print(f"✅ Exported: {export_filename}")
+                    exported_count = 1
+                else:
+                    QMessageBox.warning(self, "Export Error", "Combined contour file not found.")
+                    return False
+            else:
+                # Individual mode: export each siren's contour
+                for siren in self.siren_objects:
+                    # Check if siren has a contour file path
+                    if not hasattr(siren, 'contour_file_path') or not siren.contour_file_path:
+                        # Try to find the contour file by generating expected filename
+                        base_filename = siren.generate_unique_filename()
+                        geojson_path = f"{base_filename}_dbc.geojson"
+                    else:
+                        geojson_path = siren.contour_file_path
+                    
+                    if os.path.exists(geojson_path):
+                        # Create the shapefile from the geojson
+                        export_filename = f"{siren.name}.shp"
+                        export_path = os.path.join(file_path, export_filename)
+                        gdf = gpd.read_file(geojson_path)
+                        gdf.to_file(export_path, driver='ESRI Shapefile')
+                        print(f"✅ Exported: {export_filename}")
+                        exported_count += 1
+                    else:
+                        print(f"⚠️ Contour file not found for siren: {siren.name}")
+
+            # Export all siren locations as a single point shapefile
+            if self.siren_objects:
+                siren_data = []
+                for siren in self.siren_objects:
+                    siren_data.append({
+                        'geometry': Point(siren.lng, siren.lat),  # Shapefile uses (lon, lat)
+                        'name': siren.name,
+                        'type': siren.siren_type,
+                        'height_ft': siren.height_ft,
+                        'height_m': round(siren.height_ft * 0.3048, 2),
+                        'latitude': siren.lat,
+                        'longitude': siren.lng
+                    })
+                
+                siren_gdf = gpd.GeoDataFrame(siren_data, crs="EPSG:4326")
+                siren_export_path = os.path.join(file_path, "Sirens.shp")
+                siren_gdf.to_file(siren_export_path, driver='ESRI Shapefile')
+                print(f"✅ Exported siren locations: Sirens.shp")
 
             if exported_count > 0:
-                self.update_status(f"Exported {exported_count} contour files to {file_path}")
+                self.update_status(f"Exported {exported_count} contour file(s) and siren locations to {file_path}")
                 QMessageBox.information(
                     self, 
                     "Export Successful", 
-                    f"Successfully exported {exported_count} contour file(s) to:\n{file_path}"
+                    f"Successfully exported {exported_count} contour file(s) and siren locations to:\n{file_path}"
                 )
             else:
                 QMessageBox.warning(
@@ -880,12 +944,27 @@ class SirenAnalysisApp(QMainWindow):
                     "No Files Found",
                     "No contour files were found to export. Run a calculation first."
                 )
+            
+            return exported_count > 0  # Return True if any files were exported
                 
         except Exception as e:
             QMessageBox.critical(self, "Export Error", f"Failed to export contours: {e}")
             print(f"❌ Export error: {e}")
+            return False
+    
     # ===== MENU BAR AND CASE MANAGEMENT METHODS =====
     
+    def _get_current_contour_mode(self):
+        """Determine which contour mode is currently selected in the GUI."""
+        if self.individual_contours_action.isChecked():
+            return 'individual'
+        elif self.combined_max_action.isChecked():
+            return 'combined_max'
+        elif self.combined_sum_action.isChecked():
+            return 'combined_sum'
+        else:
+            return 'individual'  # Fallback default
+
     def _setup_menu_bar(self):
         """Creates the menu bar with File menu for Save/Open cases."""
         menubar = self.menuBar()
@@ -941,6 +1020,58 @@ class SirenAnalysisApp(QMainWindow):
         exit_action.triggered.connect(self.close)
         file_menu.addAction(exit_action)
 
+        # Settings Menu
+        settings_menu = menubar.addMenu("&Settings")
+        
+        # Create Contour Types submenu
+        contour_types_menu = settings_menu.addMenu("&Contour Types")
+        
+        # Create an action group for mutually exclusive checkable actions
+        contour_mode_group = QActionGroup(self)
+        contour_mode_group.setExclusive(True)
+        
+        # Individual Contours Action
+        self.individual_contours_action = QAction("&Individual Contours", self)
+        self.individual_contours_action.setCheckable(True)
+        self.individual_contours_action.setChecked(True)  # Default selection
+        self.individual_contours_action.setStatusTip("Display contours individually for each siren")
+        self.individual_contours_action.triggered.connect(self._set_individual_contours_mode)
+        contour_mode_group.addAction(self.individual_contours_action)
+        contour_types_menu.addAction(self.individual_contours_action)
+        
+        # Combined Contours (Max) Action
+        self.combined_max_action = QAction("Combined Contours (&Max)", self)
+        self.combined_max_action.setCheckable(True)
+        self.combined_max_action.setStatusTip("Display combined contours using maximum dB at each location")
+        self.combined_max_action.triggered.connect(self._set_combined_max_mode)
+        contour_mode_group.addAction(self.combined_max_action)
+        contour_types_menu.addAction(self.combined_max_action)
+        
+        # Combined Contours (Sum) Action
+        self.combined_sum_action = QAction("Combined Contours (&Sum)", self)
+        self.combined_sum_action.setCheckable(True)
+        self.combined_sum_action.setStatusTip("Display combined contours using energy sum at each location")
+        self.combined_sum_action.triggered.connect(self._set_combined_sum_mode)
+        contour_mode_group.addAction(self.combined_sum_action)
+        contour_types_menu.addAction(self.combined_sum_action)
+
+    def _set_individual_contours_mode(self):
+        """Sets contour display mode to Individual Contours."""
+        self.contour_mode = 'individual'
+        self._call_js_method('setContourDisplayMode', 'individual')
+        self.update_status("Contour display mode: Individual")
+    
+    def _set_combined_max_mode(self):
+        """Sets contour display mode to Combined (Max)."""
+        self.contour_mode = 'combined_max'
+        self._call_js_method('setContourDisplayMode', 'combined_max')
+        self.update_status("Contour display mode: Combined (Max)")
+    
+    def _set_combined_sum_mode(self):
+        """Sets contour display mode to Combined (Sum)."""
+        self.contour_mode = 'combined_sum'
+        self._call_js_method('setContourDisplayMode', 'combined_sum')
+        self.update_status("Contour display mode: Combined (Sum)")
     def _new_case(self):
         """Prompts user to start a new case, clearing all sirens."""
         if not self.siren_data:
@@ -1014,12 +1145,13 @@ class SirenAnalysisApp(QMainWindow):
         parameters = {
             "grid_spacing_m": float(self.grid_spacing_input.text()),
             "grid_height_m": float(self.grid_height_input.text()),
-            "calc_distance_m": float(self.calc_distance_input.text()),
+            "calc_distance_m": float(self.calc_distance_input.value()),
             "smallest_feature_acres": float(self.feature_size_input.text()),
             "temperature_c": float(self.temperature_input.text()),
             "relative_humidity_pct": float(self.humidity_input.text()),
             "atm_pressure_kpa": float(self.pressure_input.text()),
-            "meteorological_factor": float(self.C0_input.text())
+            "meteorological_factor": float(self.C0_input.text()),
+            'contour_mode': self.contour_mode
         }
         
         # Create the case data structure
@@ -1089,7 +1221,7 @@ class SirenAnalysisApp(QMainWindow):
         parameters = case_data.get("parameters", {})
         self.grid_spacing_input.setText(str(parameters.get("grid_spacing_m", "100")))
         self.grid_height_input.setText(str(parameters.get("grid_height_m", "1.4")))
-        self.calc_distance_input.setText(str(parameters.get("calc_distance_m", "5000")))
+        self.calc_distance_input.setValue(str(parameters.get("calc_distance_m", "5000")))
         self.feature_size_input.setText(str(parameters.get("smallest_feature_acres", "7")))
         self.temperature_input.setText(str(parameters.get("temperature_c", "20")))
         self.humidity_input.setText(str(parameters.get("relative_humidity_pct", "50")))
@@ -1108,7 +1240,7 @@ class SirenAnalysisApp(QMainWindow):
         """Resets all modeling parameters to their default values."""
         self.grid_spacing_input.setText("100")
         self.grid_height_input.setText("1.4")
-        self.calc_distance_input.setText("5000")
+        self.calc_distance_input.setValue(5000)
         self.feature_size_input.setText("7")
         self.temperature_input.setText("20")
         self.humidity_input.setText("50")

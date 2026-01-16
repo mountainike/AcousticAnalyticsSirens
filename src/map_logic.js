@@ -4,17 +4,23 @@
  * @returns {HTMLElement} The marker content element
  */
 function createMarkerContent(isActive = false) {
-    const markerDiv = document.createElement('div');
-    markerDiv.style.width = '24px';
-    markerDiv.style.height = '24px';
-    markerDiv.style.borderRadius = '50%';
-    markerDiv.style.border = isActive ? '4px solid #4A90E2' : '2px solid #CC0000';
-    markerDiv.style.backgroundColor = isActive ? '#4A90E2' : '#FF0000';
-    markerDiv.style.boxShadow = isActive ? '0 0 12px 4px rgba(74, 144, 226, 0.6)' : '0 2px 6px rgba(0,0,0,0.3)';
-    markerDiv.style.cursor = 'pointer';
-    markerDiv.style.transition = 'all 0.3s ease';
+    // Create a PinElement with styling based on active state
+    const pinElement = new google.maps.marker.PinElement({
+        background: isActive ? '#4A90E2' : '#FF0000',      // Blue when active, red when inactive
+        borderColor: isActive ? '#2E5C8A' : '#CC0000',     // Darker border
+        glyphColor: '#FFFFFF',                              // White icon inside
+        scale: isActive ? 1.3 : 1.0                       // Larger when active
+    });
     
-    return markerDiv;
+    // Add glow effect for active markers
+    if (isActive) {
+        pinElement.element.style.filter = 'drop-shadow(0 0 12px rgba(74, 144, 226, 0.8))';
+    }
+
+    // Add pointer cursor on hover
+    pinElement.element.style.cursor = 'pointer';    
+
+    return pinElement.element;
 }// Note: API_KEY is now extracted from the Python backend for security and injected into the HTML.
 // The constant definition below is for reference in the JS code only.
 
@@ -46,6 +52,13 @@ function initMap() {
         gestureHandling: "greedy",
         disableDefaultUI: true,
         mapId: "SIREN_ANALYSIS_MAP" // Required for AdvancedMarkerElement
+    });
+    
+    // Add mousemove listener to update coordinates display
+    map.addListener('mousemove', (event) => {
+        const lat = event.latLng.lat().toFixed(6);
+        const lng = event.latLng.lng().toFixed(6);
+        document.getElementById('coordinates-display').textContent = `Lat: ${lat}, Lng: ${lng}`;
     });
     
     // Setup communication channel after map is initialized
@@ -253,26 +266,24 @@ function setActiveSiren(sirenId) {
     const originalLat = marker.sirenData.lat;
     const originalLng = marker.sirenData.lng;
     
-    // Clear previous active marker styling
+    // Clear previous active marker styling by replacing its content
     if (activeSirenId && activeSirenId !== sirenId) {
         const prevMarker = sirenMarkers.find(m => m.id === activeSirenId);
-        if (prevMarker && prevMarker.content) {
-            // Reset to inactive styling
-            prevMarker.content.style.border = '2px solid #CC0000';
-            prevMarker.content.style.backgroundColor = '#FF0000';
-            prevMarker.content.style.boxShadow = '0 2px 6px rgba(0,0,0,0.3)';
+        if (prevMarker) {
+            // Replace with inactive pin (red, no glow)
+            prevMarker.content = createMarkerContent(false);
+            // Reattach listeners to the new content
+            attachMarkerListeners(prevMarker);
         }
     }
     
     // Set new active marker
     activeSirenId = sirenId;
     
-    // Highlight the active marker with blue glow
-    if (marker.content) {
-        marker.content.style.border = '4px solid #4A90E2';
-        marker.content.style.backgroundColor = '#4A90E2';
-        marker.content.style.boxShadow = '0 0 12px 4px rgba(74, 144, 226, 0.6)';
-    }
+    // Replace with active pin (blue with glow)
+    marker.content = createMarkerContent(true);
+    // Reattach listeners to the new content
+    attachMarkerListeners(marker);
     
     // Ensure position hasn't changed
     if (marker.position.lat !== originalLat || marker.position.lng !== originalLng) {
@@ -692,6 +703,189 @@ function refreshMap() {
     google.maps.event.trigger(map, 'idle');
     
     console.log('Map refresh completed');
+}
+
+// --- CONTOUR DISPLAY MODE MANAGEMENT ---
+
+// Track the current display mode (individual, combined_max, combined_sum)
+let contourDisplayMode = 'individual';
+
+/**
+ * Sets the contour display mode and updates the visualization
+ * @param {string} mode - The display mode: 'individual', 'combined_max', or 'combined_sum'
+ */
+function setContourDisplayMode(mode) {
+    if (!['individual', 'combined_max', 'combined_sum'].includes(mode)) {
+        console.error(`Invalid contour display mode: ${mode}`);
+        return;
+    }
+    
+    console.log(`Setting contour display mode to: ${mode}`);
+    contourDisplayMode = mode;
+    
+    // Re-render contours with the new mode
+    updateContourVisualization();
+}
+
+/**
+ * Updates the contour visualization based on the current display mode
+ */
+function updateContourVisualization() {
+    if (!contourLayers || contourLayers.length === 0) {
+        console.log('No contours to update');
+        return;
+    }
+    
+    console.log(`Updating contour visualization in ${contourDisplayMode} mode`);
+    
+    if (contourDisplayMode === 'individual') {
+        // Individual mode: show all contour layers as-is
+        renderIndividualContours();
+    } else if (contourDisplayMode === 'combined_max') {
+        // Combined Max mode: show maximum dB at each location
+        renderCombinedContoursMax();
+    } else if (contourDisplayMode === 'combined_sum') {
+        // Combined Sum mode: show energy sum at each location
+        renderCombinedContoursSum();
+    }
+    
+    // Update the control dialog
+    updateContourControls();
+    refreshMap();
+}
+
+/**
+ * Renders contours in Individual mode (default behavior)
+ */
+function renderIndividualContours() {
+    // Simply show all layers individually
+    contourLayers.forEach(layerInfo => {
+        if (layerInfo.visible) {
+            layerInfo.layer.setMap(map);
+        } else {
+            layerInfo.layer.setMap(null);
+        }
+    });
+    
+    console.log('Rendered individual contours');
+}
+
+/**
+ * Renders combined contours using the maximum dB value at each location
+ */
+function renderCombinedContoursMax() {
+    console.log('Rendering combined contours (max mode)...');
+    
+    // First, hide all individual layers
+    contourLayers.forEach(layerInfo => {
+        layerInfo.layer.setMap(null);
+    });
+    
+    // Group features by level across all sirens
+    const featuresByLevel = {};
+    
+    contourLayers.forEach(layerInfo => {
+        if (!layerInfo.visible) return; // Skip hidden sirens
+        
+        const level = layerInfo.level;
+        if (!featuresByLevel[level]) {
+            featuresByLevel[level] = [];
+        }
+        
+        // Extract GeoJSON features from this layer
+        layerInfo.layer.forEach(feature => {
+            const geometry = feature.getGeometry();
+            if (geometry) {
+                featuresByLevel[level].push({
+                    type: 'Feature',
+                    geometry: geometry.toGeoJson ? geometry.toGeoJson() : geometry,
+                    properties: {
+                        Z_LEVEL: level,
+                        mode: 'combined_max'
+                    }
+                });
+            }
+        });
+    });
+    
+    // Create combined layers for each level
+    Object.keys(featuresByLevel).forEach(level => {
+        const levelNum = parseFloat(level);
+        
+        // Create a new data layer for this combined level
+        const combinedLayer = new google.maps.Data();
+        
+        // Add all features for this level
+        combinedLayer.addGeoJson({
+            type: 'FeatureCollection',
+            features: featuresByLevel[level]
+        });
+        
+        // Set styling
+        const color = getColorForLevel(levelNum);
+        combinedLayer.setStyle({
+            fillColor: color,
+            strokeWeight: 1,
+            strokeColor: color,
+            fillOpacity: 0.5,
+            strokeOpacity: 0.5,
+            zIndex: Math.round(levelNum)
+        });
+        
+        // Show on map
+        combinedLayer.setMap(map);
+        
+        console.log(`Created combined layer for ${level} dB (${featuresByLevel[level].length} features)`);
+    });
+    
+    console.log('Combined contours (max) rendering complete');
+}
+
+/**
+ * Renders combined contours using energy sum (logarithmic addition of dB)
+ * Note: This is a simplified version that combines at the feature level.
+ * For true energy addition, you'd need to compute on a grid.
+ */
+function renderCombinedContoursSum() {
+    console.log('Rendering combined contours (sum mode)...');
+    
+    // First, hide all individual layers
+    contourLayers.forEach(layerInfo => {
+        layerInfo.layer.setMap(null);
+    });
+    
+    // For sum mode, we'll display all visible contours with adjusted styling
+    // to indicate they're being combined. True energy addition would require
+    // grid-based computation in Python.
+    
+    // Group by siren to show combined effect
+    const visibleSirens = new Set();
+    contourLayers.forEach(layerInfo => {
+        if (layerInfo.visible) {
+            visibleSirens.add(layerInfo.sirenId);
+        }
+    });
+    
+    console.log(`Combining contours from ${visibleSirens.size} sirens`);
+    
+    // Show all visible layers with slightly different opacity to indicate combination
+    contourLayers.forEach(layerInfo => {
+        if (layerInfo.visible) {
+            const color = getColorForLevel(layerInfo.level);
+            layerInfo.layer.setStyle({
+                fillColor: color,
+                strokeWeight: 1,
+                strokeColor: color,
+                fillOpacity: 0.4, // Slightly more transparent for sum mode
+                strokeOpacity: 0.4,
+                zIndex: Math.round(layerInfo.level)
+            });
+            layerInfo.layer.setMap(map);
+        }
+    });
+    
+    console.log('Combined contours (sum) rendering complete');
+    console.log('Note: True energy addition requires grid-based computation');
 }
 
 

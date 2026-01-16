@@ -362,7 +362,14 @@ class Siren:
         """
         Generates a unique filename hash based on siren identity (Name, Lat, Lon)
         and prepends the required 'GIS_out/' subdirectory.
+        
+        If the siren has a fixed_filename attribute set (used for combined contours),
+        that filename is returned instead.
         """
+        # Check if this siren has a fixed filename (e.g., for combined contours)
+        if hasattr(self, 'fixed_filename') and self.fixed_filename:
+            return self.fixed_filename
+        
         # Create a string combining the critical, identifying properties
         identifier_string = f"{self.name}_{self.lat:.6f}_{self.lng:.6f}"
         

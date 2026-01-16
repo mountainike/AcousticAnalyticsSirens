@@ -12,6 +12,7 @@ from geopy.distance import geodesic
 import rasterio
 from rasterio.transform import rowcol
 from scipy.spatial.distance import euclidean
+from shapely.geometry import Point
 
 # Import the direct API fetchers
 from USGSElevationFetcher import USGSElevationFetcher
@@ -80,9 +81,9 @@ class StudyArea:
             self._init_tree_canopy_raster()
             self._init_tree_height_raster()
         
-        # Initialize census density raster if requested
+        # Initialize census density GeoDataFrame if requested
         if calcCensus:
-            self._init_census_raster()
+            self._init_census_geodataframe()
 
         print(f"\n--- Study Area Initialized ---")
         print(f"  > Elevation Source: USGS 3DEP 10m (direct API)")
@@ -295,74 +296,123 @@ class StudyArea:
             print(f"   ❌ Failed to load tree height: {e}")
             raise
 
-    def _init_census_raster(self):
+    def _init_census_geodataframe(self):
         """
-        Initialize census population density raster.
+        Initialize census population density as GeoDataFrame.
         
-        Downloads US Census block data and rasterizes to 10m resolution.
+        Downloads US Census block data with exact polygon boundaries.
         Density values are in people per square mile.
         """
         unique_filename = self._create_unique_filename(
             self.lower_left,
             self.upper_right,
-            'AOI_CENSUS_DENSITY'
+            'AOI_CENSUS_BLOCKS'
         )
         
-        print(f"\nCENSUS DENSITY: Fetching {unique_filename}...")
+        # Add .pkl extension for pickle cache
+        cache_filename = unique_filename + '.pkl'
+        
+        print(f"\nCENSUS DENSITY: Fetching census blocks...")
         
         try:
-            # Fetch census population density data
-            census_path = self.census_fetcher.fetch_population_density(
+            # Fetch census block data as GeoDataFrame
+            self.census_gdf = self.census_fetcher.fetch_census_geodataframe(
                 lower_left=self.lower_left,
                 upper_right=self.upper_right,
-                output_filename=unique_filename
+                cache_filename=cache_filename
             )
             
-            # Load census density data
-            print(f"   Loading population density into memory...")
-            with rasterio.open(census_path) as src:
-                data = src.read(1)
-                
-                # Store metadata for data provenance
-                tags = src.tags()
-                
-                self.rasters['CENSUS'] = {
-                    'data': data,
-                    'transform': src.transform,
-                    'crs': src.crs,
-                    'bounds': src.bounds,
-                    'shape': data.shape,
-                    'nodata': -9999.0,
-                    'resolution': src.res,
-                    'file_path': census_path,
-                    'metadata': tags  # Store census metadata for reporting
-                }
-            
-            print(f"   ✅ Census density loaded: {data.shape} ({data.dtype})")
+            print(f"   ✅ Census GeoDataFrame loaded: {len(self.census_gdf)} blocks")
             
             # Print density statistics
-            valid_data = data[data > 0]
-            if len(valid_data) > 0:
+            populated_blocks = self.census_gdf[self.census_gdf['density'] > 0]
+            
+            if len(populated_blocks) > 0:
                 print(f"   Population density statistics:")
-                print(f"     Mean: {np.mean(valid_data):.1f} people/sq mi")
-                print(f"     Median: {np.median(valid_data):.1f} people/sq mi")
-                print(f"     Max: {np.max(valid_data):.1f} people/sq mi")
+                print(f"     Mean: {populated_blocks['density'].mean():.1f} people/sq mi")
+                print(f"     Median: {populated_blocks['density'].median():.1f} people/sq mi")
+                print(f"     Max: {populated_blocks['density'].max():.1f} people/sq mi")
                 
                 # FEMA threshold analysis
-                high_density_pixels = np.sum(data >= 2000)
-                low_density_pixels = np.sum((data > 0) & (data < 2000))
-                total_populated = high_density_pixels + low_density_pixels
+                high_density = len(populated_blocks[populated_blocks['density'] >= 2000])
+                low_density = len(populated_blocks[populated_blocks['density'] < 2000])
+                total_populated = len(populated_blocks)
                 
                 if total_populated > 0:
                     print(f"   FEMA threshold analysis (2000 people/sq mi):")
-                    print(f"     High density (≥2000): {100*high_density_pixels/total_populated:.1f}% of populated area")
-                    print(f"     Low density (<2000):  {100*low_density_pixels/total_populated:.1f}% of populated area")
+                    print(f"     High density (≥2000): {100*high_density/total_populated:.1f}% of blocks")
+                    print(f"     Low density (<2000):  {100*low_density/total_populated:.1f}% of blocks")
             else:
                 print(f"   ⚠️  No population found in study area")
             
         except Exception as e:
-            print(f"   ❌ Failed to load census density: {e}")
+            print(f"   ❌ Failed to load census data: {e}")
             raise
+
+    def get_census_density_at_point(self, lon, lat):
+        """
+        Get census population density at a single point using point-in-polygon.
+        
+        Args:
+            lon: Longitude (WGS84)
+            lat: Latitude (WGS84)
+        
+        Returns:
+            float: Population density in people/sq mi, or 0.0 if point not in any census block
+        """
+        if not hasattr(self, 'census_gdf'):
+            raise Exception("Census data not loaded. Initialize StudyArea with calcCensus=True")
+        
+        point = Point(lon, lat)
+        
+        # Use spatial index for fast lookup
+        # This queries the R-tree to find candidate blocks
+        possible_matches_index = list(self.census_gdf.sindex.query(point, predicate='intersects'))
+        
+        if not possible_matches_index:
+            return 0.0
+        
+        # Check actual containment
+        possible_matches = self.census_gdf.iloc[possible_matches_index]
+        matches = possible_matches[possible_matches.contains(point)]
+        
+        if matches.empty:
+            return 0.0
+        
+        # Return density from first matching block
+        return matches.iloc[0]['density']
+    
+    def batch_get_census_density(self, lons, lats):
+        """
+        Get census population density at multiple points efficiently.
+        
+        Args:
+            lons: Array-like of longitudes (WGS84)
+            lats: Array-like of latitudes (WGS84)
+        
+        Returns:
+            numpy.ndarray: Population densities in people/sq mi
+        """
+        if not hasattr(self, 'census_gdf'):
+            raise Exception("Census data not loaded. Initialize StudyArea with calcCensus=True")
+        
+        import geopandas as gpd
+        
+        # Convert points to GeoDataFrame for efficient spatial join
+        points_gdf = gpd.GeoDataFrame(
+            {'point_id': range(len(lons))},
+            geometry=[Point(lon, lat) for lon, lat in zip(lons, lats)],
+            crs='EPSG:4326'
+        )
+        
+        # Spatial join uses the R-tree index automatically
+        joined = gpd.sjoin(points_gdf, self.census_gdf, how='left', predicate='within')
+        
+        # Extract densities, filling NaN with 0 for points outside census blocks
+        densities = joined.groupby('point_id')['density'].first().fillna(0.0).values
+        
+        return densities
+
 
     @staticmethod
     def _nlcd_to_impedance(nlcd_array, impedance_map):
