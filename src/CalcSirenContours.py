@@ -594,7 +594,7 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
         if progress_signals:
             progress_signals.calculation_complete.emit(False, error_msg)
         
-        return None, None
+        return False
 
 def get_study_area_corners(siren_list: List[Siren]):
     """

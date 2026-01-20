@@ -382,6 +382,10 @@ def run_fema_compliance_from_gui(
     csv_file = os.path.join(output_directory, f"{base_name}_fema_compliance_metrics.csv")
     export_compliance_metrics_csv(result, csv_file)
     
+    # Export per-block details to CSV
+    block_csv_file = os.path.join(output_directory, f"{base_name}_fema_block_details.csv")
+    export_block_details_to_csv(result, block_csv_file)
+    
     # Attach file paths to result for GUI access
     result.compliant_file_path = compliant_file
     result.noncompliant_file_path = noncompliant_file
@@ -461,7 +465,11 @@ def _clip_census_to_epz(
                 'density': block['density'],  # Density remains the same (intensity property)
                 'area_land_sqm': clipped_area_sqm,
                 'original_population': block['population'],
-                'area_ratio': area_ratio
+                'area_ratio': area_ratio,
+                'state_name': block.get('state_name', 'Unknown'),
+                'county_name': block.get('county_name', 'Unknown'),
+                'state_fips': block.get('state_fips', 'Unknown'),
+                'county_fips': block.get('county_fips', 'Unknown')
             })
         except Exception as e:
             print(f"  Warning: Error processing block {block.get('geoid', 'unknown')}: {e}")
@@ -472,7 +480,8 @@ def _clip_census_to_epz(
         # No blocks intersect EPZ - return empty GeoDataFrame with proper structure
         clipped_gdf = gpd.GeoDataFrame(
             columns=['geometry', 'geoid', 'population', 'density', 'area_land_sqm', 
-                     'original_population', 'area_ratio'],
+                     'original_population', 'area_ratio', 'state_name', 'county_name',
+                     'state_fips', 'county_fips'],
             crs=census_gdf.crs
         )
         clipped_gdf = clipped_gdf.set_geometry('geometry')
@@ -531,13 +540,18 @@ def _calculate_block_compliance(
         results.append({
             'geoid': block['geoid'],
             'density': block['density'],
+            'density_category': 'low_density' if block['density'] < 2000 else 'high_density',
             'requirement_dbc': requirement_dbc,
             'total_population': block_pop,
             'compliant_population': compliant_pop,
             'noncompliant_population': noncompliant_pop,
             'compliant_geometry': compliant_geom if not compliant_geom.is_empty else None,
             'noncompliant_geometry': noncompliant_geom if not noncompliant_geom.is_empty else None,
-            'compliance_rate': compliant_pop / block_pop if block_pop > 0 else 0
+            'compliance_rate': compliant_pop / block_pop if block_pop > 0 else 0,
+            'state_name': block.get('state_name', 'Unknown'),
+            'county_name': block.get('county_name', 'Unknown'),
+            'state_fips': block.get('state_fips', 'Unknown'),
+            'county_fips': block.get('county_fips', 'Unknown')
         })
     
     return results
@@ -712,6 +726,11 @@ def export_compliance_metrics_csv(
         stats['noncompliant_population'] += block['noncompliant_population']
         stats['num_blocks'] += 1
         
+        # Store state and county names (same for all blocks in same county)
+        if 'state_name' not in stats or stats['state_name'] == '':
+            stats['state_name'] = block.get('state_name', 'Unknown')
+            stats['county_name'] = block.get('county_name', 'Unknown')
+        
         # Track density categories
         if block['requirement_dbc'] == 60:
             stats['low_density_blocks'] += 1
@@ -728,7 +747,8 @@ def export_compliance_metrics_csv(
     # Write CSV
     with open(output_filename, 'w', newline='') as csvfile:
         fieldnames = [
-            'county_fips',
+            'state',
+            'county',
             'num_blocks',
             'low_density_blocks',
             'high_density_blocks',
@@ -742,11 +762,12 @@ def export_compliance_metrics_csv(
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
         writer.writeheader()
         
-        # Write county rows (sorted by FIPS)
+        # Write county rows (sorted by state and county name)
         for county_fips in sorted(county_stats.keys()):
             stats = county_stats[county_fips]
             writer.writerow({
-                'county_fips': county_fips,
+                'state': stats.get('state_name', 'Unknown'),
+                'county': stats.get('county_name', 'Unknown'),
                 'num_blocks': stats['num_blocks'],
                 'low_density_blocks': stats['low_density_blocks'],
                 'high_density_blocks': stats['high_density_blocks'],
@@ -759,7 +780,8 @@ def export_compliance_metrics_csv(
         
         # Write total EPZ row
         writer.writerow({
-            'county_fips': 'TOTAL_EPZ',
+            'state': 'TOTAL',
+            'county': 'EPZ',
             'num_blocks': sum(s['num_blocks'] for s in county_stats.values()),
             'low_density_blocks': sum(s['low_density_blocks'] for s in county_stats.values()),
             'high_density_blocks': sum(s['high_density_blocks'] for s in county_stats.values()),
@@ -875,6 +897,69 @@ def export_compliance_to_geojson(
         print(f"⚠️  No non-compliant areas to write")
 
 
+def export_block_details_to_csv(
+    result: FEMAComplianceResult,
+    csv_filename: str = "fema_block_details.csv"
+):
+    """
+    Export per-block compliance details to CSV file.
+    
+    Args:
+        result: FEMAComplianceResult object containing block_details
+        csv_filename: Output CSV filename
+    """
+    
+    if not result.block_details:
+        print("⚠️  No block details to export")
+        return
+    
+    # Open CSV file for writing
+    with open(csv_filename, 'w', newline='', encoding='utf-8') as csvfile:
+        fieldnames = [
+            'State',
+            'County', 
+            'Block_ID',
+            'Block_Density',
+            'Block_Population',
+            'Compliant_Population',
+            'Noncompliant_Population',
+            'Compliance_Percent'
+        ]
+        
+        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+        writer.writeheader()
+        
+        # Write each block
+        for block in result.block_details:
+            # Get state and county names from the block data
+            state_name = block.get('state_name', 'Unknown')
+            county_name = block.get('county_name', 'Unknown')
+            geoid = str(block.get('geoid', ''))
+            
+            # Determine density category
+            density_category = 'low' if block['density_category'] == 'low_density' else 'high'
+            
+            # Calculate compliant and noncompliant populations
+            total_pop = block['total_population']
+            compliant_pop = block['compliant_population']
+            noncompliant_pop = block['noncompliant_population']
+            compliance_pct = block['compliance_rate'] * 100.0
+            
+            # Write row
+            writer.writerow({
+                'State': state_name,
+                'County': county_name,
+                'Block_ID': geoid,
+                'Block_Density': density_category,
+                'Block_Population': int(total_pop),
+                'Compliant_Population': int(compliant_pop),
+                'Noncompliant_Population': int(noncompliant_pop),
+                'Compliance_Percent': f"{compliance_pct:.1f}"
+            })
+    
+    print(f"✅ Wrote {len(result.block_details)} block details to: {csv_filename}")
+
+
 def load_acoustic_contour_from_geojson(
     geojson_file: str,
     level: float
@@ -983,6 +1068,12 @@ export_compliance_to_geojson(
     result,
     compliant_filename='fema_compliant.geojson',
     noncompliant_filename='fema_noncompliant.geojson'
+)
+
+# 7. Export block-level details to CSV
+export_block_details_to_csv(
+    result,
+    csv_filename='fema_block_details.csv'
 )
 """
     

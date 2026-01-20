@@ -24,6 +24,25 @@ import geopandas as gpd
 import pickle
 
 
+# State FIPS code to name mapping (used as fallback if API doesn't return state name)
+STATE_FIPS_TO_NAME = {
+    '01': 'Alabama', '02': 'Alaska', '04': 'Arizona', '05': 'Arkansas',
+    '06': 'California', '08': 'Colorado', '09': 'Connecticut', '10': 'Delaware',
+    '11': 'District of Columbia', '12': 'Florida', '13': 'Georgia', '15': 'Hawaii',
+    '16': 'Idaho', '17': 'Illinois', '18': 'Indiana', '19': 'Iowa',
+    '20': 'Kansas', '21': 'Kentucky', '22': 'Louisiana', '23': 'Maine',
+    '24': 'Maryland', '25': 'Massachusetts', '26': 'Michigan', '27': 'Minnesota',
+    '28': 'Mississippi', '29': 'Missouri', '30': 'Montana', '31': 'Nebraska',
+    '32': 'Nevada', '33': 'New Hampshire', '34': 'New Jersey', '35': 'New Mexico',
+    '36': 'New York', '37': 'North Carolina', '38': 'North Dakota', '39': 'Ohio',
+    '40': 'Oklahoma', '41': 'Oregon', '42': 'Pennsylvania', '44': 'Rhode Island',
+    '45': 'South Carolina', '46': 'South Dakota', '47': 'Tennessee', '48': 'Texas',
+    '49': 'Utah', '50': 'Vermont', '51': 'Virginia', '53': 'Washington',
+    '54': 'West Virginia', '55': 'Wisconsin', '56': 'Wyoming',
+    '72': 'Puerto Rico', '78': 'Virgin Islands'
+}
+
+
 class CensusFetcherAPI:
     """
     Fetches census block data from Census Bureau API and returns as GeoDataFrame.
@@ -74,6 +93,10 @@ class CensusFetcherAPI:
                 - density: People per square mile
                 - area_land_sqm: Land area in square meters
                 - area_water_sqm: Water area in square meters
+                - state_name: State name (e.g., "North Carolina")
+                - county_name: County name (e.g., "Buncombe")
+                - state_fips: State FIPS code (2 digits)
+                - county_fips: County FIPS code (3 digits)
         """
         # Check cache if filename provided
         if cache_filename:
@@ -101,7 +124,7 @@ class CensusFetcherAPI:
         center_lon = (west + east) / 2
         center_lat = (south + north) / 2
         
-        state_fips, county_fips = self._geocode_point(center_lon, center_lat)
+        state_fips, county_fips, state_name, county_name = self._geocode_point(center_lon, center_lat)
         
         if not state_fips or not county_fips:
             raise Exception(
@@ -109,11 +132,14 @@ class CensusFetcherAPI:
                 "The geocoding API may be unavailable."
             )
         
-        print(f"   State: {state_fips}, County: {county_fips}")
+        print(f"   State: {state_name} ({state_fips})")
+        print(f"   County: {county_name} ({county_fips})")
         
         # Step 2: Fetch all blocks for this county with population
         print("\nStep 2: Fetching census blocks and population data...")
-        blocks = self._fetch_blocks_with_population(state_fips, county_fips, lower_left, upper_right)
+        blocks = self._fetch_blocks_with_population(
+            state_fips, county_fips, state_name, county_name, lower_left, upper_right
+        )
         
         if not blocks:
             raise Exception("No census blocks found in study area")
@@ -152,10 +178,10 @@ class CensusFetcherAPI:
     
     def _geocode_point(self, lon, lat):
         """
-        Get state and county FIPS codes from coordinates.
+        Get state and county FIPS codes and names from coordinates.
         
         Returns:
-            tuple: (state_fips, county_fips) or (None, None)
+            tuple: (state_fips, county_fips, state_name, county_name) or (None, None, None, None)
         """
         url = "https://geocoding.geo.census.gov/geocoder/geographies/coordinates"
         
@@ -171,7 +197,7 @@ class CensusFetcherAPI:
             response = self.session.get(url, params=params, timeout=30)
             
             if response.status_code != 200:
-                return None, None
+                return None, None, None, None
             
             data = response.json()
             
@@ -181,20 +207,36 @@ class CensusFetcherAPI:
                 # Try Census Blocks first
                 if 'Census Blocks' in geographies and len(geographies['Census Blocks']) > 0:
                     block = geographies['Census Blocks'][0]
-                    return block.get('STATE'), block.get('COUNTY')
+                    state_fips = block.get('STATE')
+                    county_fips = block.get('COUNTY')
+                    # Try multiple possible field names for state name
+                    state_name = block.get('STATE_NAME') or block.get('STATENAME') or block.get('STATE NAME')
+                    # Fallback to lookup dictionary if API doesn't provide name
+                    if not state_name and state_fips:
+                        state_name = STATE_FIPS_TO_NAME.get(state_fips, 'Unknown')
+                    county_name = block.get('COUNTY_NAME') or block.get('COUNTYNAME') or block.get('NAME') or 'Unknown'
+                    return state_fips, county_fips, state_name, county_name
                 
                 # Fallback to Counties
                 if 'Counties' in geographies and len(geographies['Counties']) > 0:
                     county = geographies['Counties'][0]
-                    return county.get('STATE'), county.get('COUNTY')
+                    state_fips = county.get('STATE')
+                    county_fips = county.get('COUNTY')
+                    # Try multiple possible field names
+                    state_name = county.get('STATE_NAME') or county.get('STATENAME') or county.get('STATE NAME')
+                    # Fallback to lookup dictionary
+                    if not state_name and state_fips:
+                        state_name = STATE_FIPS_TO_NAME.get(state_fips, 'Unknown')
+                    county_name = county.get('NAME') or county.get('COUNTY_NAME') or county.get('COUNTYNAME') or 'Unknown'
+                    return state_fips, county_fips, state_name, county_name
             
-            return None, None
+            return None, None, None, None
             
         except Exception as e:
             print(f"   Warning: Geocoding failed: {e}")
-            return None, None
+            return None, None, None, None
     
-    def _fetch_blocks_with_population(self, state_fips, county_fips, lower_left, upper_right):
+    def _fetch_blocks_with_population(self, state_fips, county_fips, state_name, county_name, lower_left, upper_right):
         """
         Fetch census blocks with population for a county, filtered to bounding box.
         
@@ -290,7 +332,7 @@ class CensusFetcherAPI:
             # This is faster than downloading shapefiles
             print(f"   Fetching block geometries from TIGERweb API...")
             blocks_with_geom = self._fetch_block_geometries(
-                state_fips, county_fips, blocks_data, lower_left, upper_right
+                state_fips, county_fips, state_name, county_name, blocks_data, lower_left, upper_right
             )
             
             return blocks_with_geom
@@ -298,7 +340,7 @@ class CensusFetcherAPI:
         except Exception as e:
             raise Exception(f"Error fetching census data: {e}")
     
-    def _fetch_block_geometries(self, state_fips, county_fips, blocks_data, lower_left, upper_right):
+    def _fetch_block_geometries(self, state_fips, county_fips, state_name, county_name, blocks_data, lower_left, upper_right):
         """
         Fetch geometries for census blocks using TIGERweb REST API.
         
@@ -385,7 +427,11 @@ class CensusFetcherAPI:
                     'population': population,
                     'area_land_sqm': float(props.get('AREALAND', 0)),
                     'area_water_sqm': float(props.get('AREAWATER', 0)),
-                    'density': 0.0  # Will be calculated
+                    'density': 0.0,  # Will be calculated
+                    'state_name': state_name,
+                    'county_name': county_name,
+                    'state_fips': state_fips,
+                    'county_fips': county_fips
                 })
             
             print(f"   Matched {matched} blocks with population data")
