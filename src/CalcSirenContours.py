@@ -6,6 +6,7 @@ import ScreeningAtten
 import AtmoAtten
 import csv
 import RectangularGrid
+import CombinedContourClass
 from typing import List
 from SirenClass import Siren, AnalysisPoint, AcousticResult
 from geopy.distance import geodesic
@@ -258,16 +259,17 @@ class ProgressSignals(QObject):
     calculation_complete = pyqtSignal(bool, str)
 
 
-def combine_siren_results(siren_list: List[Siren], mode: str) -> Siren:
+def combine_siren_results(siren_list: List[Siren], mode: str, parameters: dict):
     """
     Combines acoustic results from multiple sirens sharing the same grid.
     
     Args:
         siren_list: List of Siren objects with completed calculations
         mode: 'combined_max' or 'combined_sum'
+        parameters: Dictionary of calculation parameters (for storage in CombinedContour)
     
     Returns:
-        A "virtual" Siren object with combined acoustic results
+        A CombinedContour object with combined acoustic results
     """
     if not siren_list:
         raise ValueError("Siren list cannot be empty")
@@ -282,16 +284,20 @@ def combine_siren_results(siren_list: List[Siren], mode: str) -> Siren:
     print(f"Combining results from {len(siren_list)} sirens using '{mode}' method")
     print(f"  Total analysis points: {num_points:,}")
     
-    # Create a virtual siren to hold combined results
-    import copy
-    combined_siren = copy.copy(siren_list[0])
-    combined_siren.name = "Combined Contour"
-
+    # Create CombinedContour object
+    from CombinedContourClass import CombinedContour
+    
+    source_siren_ids = [siren.id for siren in siren_list]
+    combined_contour = CombinedContour(source_siren_ids, mode)
+    
+    # Store parameters for later filename generation
+    combined_contour.parameters = parameters
+    
     # Copy the analysis points from the first siren (they're all the same)
-    combined_siren.analysis_points = siren_list[0].analysis_points
+    combined_contour.analysis_points = siren_list[0].analysis_points
     
     # Initialize combined results list
-    combined_siren.acoustic_results = []
+    combined_contour.acoustic_results = []
     
     # Combine results point by point
     for point_idx in range(num_points):
@@ -312,18 +318,19 @@ def combine_siren_results(siren_list: List[Siren], mode: str) -> Siren:
         else:
             raise ValueError(f"Unknown combination mode: {mode}")
         
-        combined_siren.acoustic_results.append((combined_dba, combined_dbc))
+        combined_contour.acoustic_results.append((combined_dba, combined_dbc))
     
     # Calculate statistics
-    all_dbc = [result[1] for result in combined_siren.acoustic_results]
+    all_dbc = [result[1] for result in combined_contour.acoustic_results]
     min_dbc = min(all_dbc)
     max_dbc = max(all_dbc)
     avg_dbc = np.mean(all_dbc)
     
     print(f"  Combined dBC range: {min_dbc:.1f} to {max_dbc:.1f} (avg: {avg_dbc:.1f})")
+    print(f"  CombinedContour created: {combined_contour.name} (ID: {combined_contour.id})")
     print(f"{'='*60}\n")
     
-    return combined_siren
+    return combined_contour
 
 
 def CalcSirens(siren_list: List[Siren], parameters: dict, 
@@ -374,7 +381,7 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
         temp_c = parameters['temperature_c']
         relhum = parameters['relative_humidity_pct']
         atm_press = parameters['atm_pressure_kpa']
-        C0 = parameters['meteorlogical_factor']
+        C0 = parameters['meteorological_factor']
         contour_mode = parameters.get('contour_mode', 'individual')  # Default to 'individual' if not specified
 
         # Create shared rectangular grid if in combined mode
@@ -395,6 +402,7 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
             print(f"Shared rectangular grid created: {len(shared_grid)} points")
 
         siren_counter = 0
+        combined_contour = None
         total_sirens = len(siren_list)
         
         # 2. Iterate through each siren and generate the grid
@@ -516,7 +524,21 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
                             f"Generating contours for {siren.name}..."
                         )
 
-                    acoustic_features = contourOut(siren) #Acoustic contours
+                    acoustic_features = contourOut(siren, contour_band='dBC', parameters=parameters)
+                    
+                    # Store the generated contour file path in the siren object
+                    contour_filename = siren.generate_unique_filename(
+                        grid_spacing_m=parameters['grid_spacing_m'],
+                        grid_height_m=parameters['grid_height_m'],
+                        calc_distance_m=parameters['calc_distance_m'],
+                        temperature_c=parameters['temperature_c'],
+                        relative_humidity_pct=parameters['relative_humidity_pct'],
+                        atm_pressure_kpa=parameters['atm_pressure_kpa'],
+                        meteorological_factor=parameters['meteorological_factor'],
+                        smallest_feature_acres=parameters['smallest_feature_acres']
+                    )
+                    siren.contour_file_path = f"{contour_filename}_dbc.geojson"
+                    print(f"  > Stored contour path: {siren.contour_file_path}")
             else:
                 print(f"  > WARNING: Siren {siren.name} created 0 analysis points.")
         
@@ -526,17 +548,16 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
                 progress_signals.status_update.emit(
                     f"Generating combined contours ({contour_mode})..."
                 )
-            
+                        
             print(f"\n=== Generating Combined Contours ===")
             
-            # Combine results from all sirens
-            combined_siren = combine_siren_results(siren_list, contour_mode)
-
-            # Set a fixed filename for the combined contour (avoids hash generation)
-            combined_siren.fixed_filename = 'GIS_out\\Combined_Contours'
-
-            # Generate contour for the combined results
-            acoustic_features = contourOut(combined_siren)
+            combined_contour = combine_siren_results(siren_list, contour_mode, parameters)
+            acoustic_features = contourOut(combined_contour, contour_band='dBC', parameters=parameters)
+            contour_filename = combined_contour.generate_unique_filename(parameters)
+            combined_contour.contour_file_path = f"{contour_filename}_dbc.geojson"
+            
+            # Store the combined contour path
+            print(f"  > Combined contour path: {combined_contour.contour_file_path}")
             
             print(f"  > Combined contour generated successfully")
             print(f"====================================\n")
@@ -546,7 +567,11 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
         if progress_signals:
             progress_signals.calculation_complete.emit(True, "")
         
-        return True
+            # At the end, return BOTH combined_contour AND study_area
+        if contour_mode in ['combined_max', 'combined_sum']:
+            return combined_contour, study_area  # ← Changed
+        else:
+            return None, study_area  # ← Changed 
     
     except CalculationCancelledException as e:
         # Clean exit - clear all partial results
@@ -559,7 +584,7 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
         if progress_signals:
             progress_signals.calculation_complete.emit(False, "Calculation cancelled by user")
         
-        return False
+        return None, None
     
     except Exception as e:
         # Handle unexpected errors
@@ -569,7 +594,7 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
         if progress_signals:
             progress_signals.calculation_complete.emit(False, error_msg)
         
-        return False
+        return None, None
 
 def get_study_area_corners(siren_list: List[Siren]):
     """

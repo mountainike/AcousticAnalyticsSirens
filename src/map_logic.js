@@ -29,6 +29,7 @@ let sirenMarkers = []; // Stores Google Maps marker objects
 let pyqtBridge = null; // Python communication bridge object (QWebChannel)
 let activeMarkerId = null; // ID of the marker currently being moved or edited
 let activeSirenId = null; // ID of the currently selected/active siren
+let epzBoundaryLayer = null; // Stores the EPZ boundary data layer
 
 // Constants used for siren categorization in the properties dialog
 let SIREN_TYPES = ['Type A', 'Type B', 'Type C', 'Type D']; // Default fallback
@@ -1124,14 +1125,86 @@ function displayFEMANonCompliant(geojsonString) {
  * Called from Python when EPZ checkbox is toggled
  */
 function toggleEPZBoundary(isVisible) {
-    console.log(`toggleEPZBoundary: visible=${isVisible}`);
+    if (!map) {
+        console.error("Map not initialized");
+        return;
+    }
     
-    // Find EPZ layer in femaOverlayLayers or create separate EPZ layer management
-    femaOverlayLayers.forEach(function(layerInfo) {
-        if (layerInfo.sirenId === 'epz_boundary') {
-            layerInfo.layer.setMap(isVisible ? map : null);
-            layerInfo.visible = isVisible;
-            console.log(`Toggled EPZ boundary`);
+    if (!epzBoundaryLayer || epzBoundaryLayer.length === 0) {
+        console.warn("No EPZ boundary loaded to toggle");
+        return;
+    }
+    
+    if (isVisible) {
+        map.data.setStyle({
+            fillColor: '#FFA500',
+            fillOpacity: 0.15,
+            strokeColor: '#FF6600',
+            strokeWeight: 3,
+            strokeOpacity: 0.8,
+            zIndex: 1000
+        });
+    } else {
+        // Hide by setting all opacities and stroke weight to 0
+        map.data.setStyle({
+            fillOpacity: 0,
+            strokeOpacity: 0,
+            strokeWeight: 0
+        });
+    }
+    
+    console.log("EPZ boundary visibility set to:", isVisible);
+}
+
+/**
+ * Displays an EPZ (Emergency Planning Zone) boundary on the map.
+ * @param {string} geojsonStr - GeoJSON string containing the boundary geometry
+ */
+function displayEPZBoundary(geojsonStr) {
+    if (!map) {
+        console.error("Map not initialized");
+        return;
+    }
+    
+    try {
+        // Remove existing EPZ boundary if present
+        if (epzBoundaryLayer) {
+            map.data.forEach(function(feature) {
+                map.data.remove(feature);
+            });
         }
-    });
+        
+        // Parse the GeoJSON
+        const geojsonData = JSON.parse(geojsonStr);
+        
+        // Add the GeoJSON to the map's data layer
+        epzBoundaryLayer = map.data.addGeoJson(geojsonData);
+        
+        // Style the boundary
+        map.data.setStyle({
+            fillColor: '#FFA500',      // Orange fill
+            fillOpacity: 0.15,          // Semi-transparent
+            strokeColor: '#FF6600',     // Darker orange border
+            strokeWeight: 3,            // Thick border
+            strokeOpacity: 0.8,
+            zIndex: 1000               // High z-index to render above contours
+        });
+        
+        // Fit map to show the boundary
+        const bounds = new google.maps.LatLngBounds();
+        map.data.forEach(function(feature) {
+            feature.getGeometry().forEachLatLng(function(latlng) {
+                bounds.extend(latlng);
+            });
+        });
+        
+        if (!bounds.isEmpty()) {
+            map.fitBounds(bounds);
+        }
+        
+        console.log("EPZ boundary displayed successfully");
+        
+    } catch (e) {
+        console.error("Error displaying EPZ boundary:", e);
+    }
 }

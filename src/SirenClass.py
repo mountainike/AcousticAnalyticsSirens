@@ -358,20 +358,81 @@ class Siren:
         
         return samples[receiver_index]
 
-    def generate_unique_filename(self) -> str:
+    def generate_unique_filename(self, 
+                                parameters: Optional[Dict[str, Any]] = None,
+                                grid_spacing_m: float = None,
+                                grid_height_m: float = None,
+                                calc_distance_m: float = None,
+                                temperature_c: float = None,
+                                relative_humidity_pct: float = None,
+                                atm_pressure_kpa: float = None,
+                                meteorological_factor: float = None,
+                                smallest_feature_acres: float = None) -> str:
         """
-        Generates a unique filename hash based on siren identity (Name, Lat, Lon)
-        and prepends the required 'GIS_out/' subdirectory.
+        Generates a unique filename hash based on ALL parameters that affect contour calculation.
+        This ensures that cached contours are only reused when ALL parameters match exactly.
+        
+        Can be called with either:
+        1. A parameters dict: generate_unique_filename(parameters={'grid_spacing_m': 100, ...})
+        2. Individual parameters: generate_unique_filename(grid_spacing_m=100, ...)
+        
+        Parameters included in hash:
+        - Siren identity: name, lat, lng, height_ft, siren_type
+        - Calculation parameters: grid_spacing_m, grid_height_m, calc_distance_m,
+          temperature_c, relative_humidity_pct, atm_pressure_kpa,
+          meteorological_factor, smallest_feature_acres
         
         If the siren has a fixed_filename attribute set (used for combined contours),
         that filename is returned instead.
+        
+        Returns:
+            str: Path to contour file in format 'GIS_out/siren_contour_<hash>'
         """
         # Check if this siren has a fixed filename (e.g., for combined contours)
         if hasattr(self, 'fixed_filename') and self.fixed_filename:
             return self.fixed_filename
         
-        # Create a string combining the critical, identifying properties
-        identifier_string = f"{self.name}_{self.lat:.6f}_{self.lng:.6f}"
+        # If parameters dict provided, extract values from it
+        if parameters is not None:
+            grid_spacing_m = parameters.get('grid_spacing_m', grid_spacing_m)
+            grid_height_m = parameters.get('grid_height_m', grid_height_m)
+            calc_distance_m = parameters.get('calc_distance_m', calc_distance_m)
+            temperature_c = parameters.get('temperature_c', temperature_c)
+            relative_humidity_pct = parameters.get('relative_humidity_pct', relative_humidity_pct)
+            atm_pressure_kpa = parameters.get('atm_pressure_kpa', atm_pressure_kpa)
+            meteorological_factor = parameters.get('meteorological_factor', meteorological_factor)
+            smallest_feature_acres = parameters.get('smallest_feature_acres', smallest_feature_acres)
+        
+        # Build identifier string with all parameters that affect the calculation
+        # Format numbers consistently to avoid floating point precision issues
+        identifier_parts = [
+            f"name:{self.name}",
+            f"lat:{self.lat:.6f}",
+            f"lng:{self.lng:.6f}",
+            f"height:{self.height_ft:.1f}",
+            f"type:{self.siren_type}",
+        ]
+        
+        # Add calculation parameters if provided
+        if grid_spacing_m is not None:
+            identifier_parts.append(f"grid_spacing:{grid_spacing_m:.1f}")
+        if grid_height_m is not None:
+            identifier_parts.append(f"grid_height:{grid_height_m:.2f}")
+        if calc_distance_m is not None:
+            identifier_parts.append(f"calc_distance:{calc_distance_m:.1f}")
+        if temperature_c is not None:
+            identifier_parts.append(f"temp:{temperature_c:.1f}")
+        if relative_humidity_pct is not None:
+            identifier_parts.append(f"humidity:{relative_humidity_pct:.1f}")
+        if atm_pressure_kpa is not None:
+            identifier_parts.append(f"pressure:{atm_pressure_kpa:.3f}")
+        if meteorological_factor is not None:
+            identifier_parts.append(f"C0:{meteorological_factor:.1f}")
+        if smallest_feature_acres is not None:
+            identifier_parts.append(f"feature:{smallest_feature_acres:.1f}")
+        
+        # Join all parts with underscores
+        identifier_string = "_".join(identifier_parts)
         
         # Use SHA256 to create a deterministic hash
         hash_object = hashlib.sha256(identifier_string.encode())
@@ -381,7 +442,7 @@ class Siren:
         
         # Join the subdirectory with the filename using os.path.join
         # This correctly handles path separators for all operating systems
-        return os.path.join('GIS_out', filename_prefix)
+        return os.path.join('cached_contours', filename_prefix)
     
     def _load_source_levels(self, source_level_file: str) -> np.ndarray:
         """
@@ -425,4 +486,3 @@ class Siren:
             raise FileNotFoundError(f"Source level file not found: {source_level_file}")
         except ValueError as e:
             raise ValueError(f"Error parsing source level file: {e}")
-        
