@@ -933,3 +933,205 @@ function importSirensFromCSV(jsonSirenList) {
         console.error("Error importing siren data from CSV JSON:", e.message);
     }
 }
+
+// ========================================
+// ADDITIONS FOR map_logic.js
+// Add these functions to handle combined contour FEMA overlays
+// ========================================
+
+/**
+ * Display FEMA compliant areas (for combined contours)
+ * Called from Python after FEMA compliance analysis
+ */
+function displayFEMACompliant(geojsonString) {
+    if (!map) {
+        console.error("Map is not initialized. Cannot display FEMA compliant areas.");
+        return;
+    }
+    
+    console.log("Loading FEMA compliant areas for combined contour");
+    
+    try {
+        const geojsonData = JSON.parse(geojsonString);
+        
+        if (!geojsonData.features || geojsonData.features.length === 0) {
+            console.log("No FEMA compliant areas found");
+            return;
+        }
+        
+        console.log(`FEMA compliant overlay has ${geojsonData.features.length} feature(s)`);
+        
+        // Create data layer for compliant areas
+        const dataLayer = new google.maps.Data();
+        dataLayer.addGeoJson(geojsonData);
+        
+        // Style compliant areas with subtle green overlay
+        dataLayer.setStyle(function(feature) {
+            return {
+                fillColor: '#00FF00',      // Green fill
+                fillOpacity: 0.1,          // Very subtle
+                strokeColor: '#00AA00',    // Dark green boundary
+                strokeWeight: 1,           // Thin line
+                strokeOpacity: 0.3,
+                zIndex: 50  // Below non-compliant areas
+            };
+        });
+        
+        // Add click handler
+        dataLayer.addListener('click', function(event) {
+            const properties = {};
+            event.feature.forEachProperty((value, key) => {
+                properties[key] = value;
+            });
+            
+            const area_m2 = properties.AREA_M2 || 0;
+            const area_km2 = (area_m2 / 1e6).toFixed(2);
+            const population = properties.POPULATION || 0;
+            
+            const infoContent = `
+                <div style="font-family: Arial, sans-serif;">
+                    <h3 style="margin: 0 0 10px 0; color: #00AA00;">✅ FEMA Compliant Area</h3>
+                    <p style="margin: 5px 0;"><strong>Area:</strong> ${area_m2.toLocaleString()} m² (${area_km2} km²)</p>
+                    <p style="margin: 5px 0;"><strong>Population:</strong> ${population.toLocaleString()}</p>
+                    <p style="margin: 5px 0; font-size: 12px; color: #666;">
+                        ${properties.DESCRIPTION || 'Area meeting FEMA siren coverage requirements'}
+                    </p>
+                </div>
+            `;
+            
+            const infowindow = new google.maps.InfoWindow({
+                content: infoContent,
+                position: event.latLng
+            });
+            
+            infowindow.open(map);
+        });
+        
+        // Add to map
+        dataLayer.setMap(map);
+        
+        // Store layer info for combined contour
+        femaOverlayLayers.push({
+            sirenId: 'combined_compliant',
+            sirenName: 'Combined (Compliant)',
+            layer: dataLayer,
+            visible: true,
+            type: 'compliant'
+        });
+        
+        console.log("FEMA compliant areas loaded successfully");
+        
+    } catch (e) {
+        console.error("Error displaying FEMA compliant areas:", e.message);
+    }
+}
+
+/**
+ * Display FEMA non-compliant areas (for combined contours)
+ * Called from Python after FEMA compliance analysis
+ */
+function displayFEMANonCompliant(geojsonString) {
+    if (!map) {
+        console.error("Map is not initialized. Cannot display FEMA non-compliant areas.");
+        return;
+    }
+    
+    console.log("Loading FEMA non-compliant areas for combined contour");
+    
+    try {
+        const geojsonData = JSON.parse(geojsonString);
+        
+        if (!geojsonData.features || geojsonData.features.length === 0) {
+            console.log("No FEMA non-compliant areas found");
+            return;
+        }
+        
+        console.log(`FEMA non-compliant overlay has ${geojsonData.features.length} feature(s)`);
+        
+        // Create data layer for non-compliant areas
+        const dataLayer = new google.maps.Data();
+        dataLayer.addGeoJson(geojsonData);
+        
+        // Style non-compliant areas with white stipple pattern
+        dataLayer.setStyle(function(feature) {
+            return {
+                fillColor: '#FFFFFF',      // White fill for stipple effect
+                fillOpacity: 0.6,          // 60% opacity for stipple appearance
+                strokeColor: '#FF0000',    // Red boundary
+                strokeWeight: 3,           // Bold line
+                strokeOpacity: 1.0,
+                zIndex: 1000  // Above all other map elements
+            };
+        });
+        
+        // Add click handler
+        dataLayer.addListener('click', function(event) {
+            const properties = {};
+            event.feature.forEachProperty((value, key) => {
+                properties[key] = value;
+            });
+            
+            const area_m2 = properties.AREA_M2 || 0;
+            const area_km2 = (area_m2 / 1e6).toFixed(2);
+            const population = properties.POPULATION || 0;
+            
+            const infoContent = `
+                <div style="font-family: Arial, sans-serif;">
+                    <h3 style="margin: 0 0 10px 0; color: #d9534f;">⚠️ FEMA Non-Compliant Area</h3>
+                    <p style="margin: 5px 0;"><strong>Area:</strong> ${area_m2.toLocaleString()} m² (${area_km2} km²)</p>
+                    <p style="margin: 5px 0;"><strong>Population:</strong> ${population.toLocaleString()}</p>
+                    <p style="margin: 5px 0; font-size: 12px; color: #666;">
+                        ${properties.DESCRIPTION || 'Area not meeting FEMA siren coverage requirements'}
+                    </p>
+                </div>
+            `;
+            
+            const infowindow = new google.maps.InfoWindow({
+                content: infoContent,
+                position: event.latLng
+            });
+            
+            infowindow.open(map);
+        });
+        
+        // Add to map
+        dataLayer.setMap(map);
+        
+        // Store layer info for combined contour
+        femaOverlayLayers.push({
+            sirenId: 'combined_noncompliant',
+            sirenName: 'Combined (Non-Compliant)',
+            layer: dataLayer,
+            visible: true,
+            type: 'noncompliant'
+        });
+        
+        console.log("FEMA non-compliant areas loaded successfully");
+        
+        // Update the checkbox in the UI if it exists
+        const femaCheckbox = document.getElementById('fema-combined_noncompliant');
+        if (femaCheckbox) {
+            femaCheckbox.checked = true;
+        }
+        
+    } catch (e) {
+        console.error("Error displaying FEMA non-compliant areas:", e.message);
+    }
+}
+
+/**
+ * Toggle EPZ boundary visibility
+ * Called from Python when EPZ checkbox is toggled
+ */
+function toggleEPZBoundary(isVisible) {
+    console.log(`toggleEPZBoundary: visible=${isVisible}`);
+    
+    // Find EPZ layer in femaOverlayLayers or create separate EPZ layer management
+    femaOverlayLayers.forEach(function(layerInfo) {
+        if (layerInfo.sirenId === 'epz_boundary') {
+            layerInfo.layer.setMap(isVisible ? map : null);
+            layerInfo.visible = isVisible;
+            console.log(`Toggled EPZ boundary`);
+        }
+    });
+}

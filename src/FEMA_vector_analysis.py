@@ -17,9 +17,16 @@ Requirements:
 """
 
 import numpy as np
+import pandas as pd
 import geopandas as gpd
+import csv
 from shapely.geometry import Polygon, MultiPolygon, shape, mapping
-from shapely.ops import unary_union
+from shapely.ops import unary_union  # Kept for backward compatibility
+try:
+    from shapely import union_all
+except ImportError:
+    # Fallback for older shapely versions
+    from shapely.ops import unary_union as union_all
 from typing import Union, Dict, List, Tuple
 import fiona
 from dataclasses import dataclass
@@ -86,9 +93,11 @@ class FEMAComplianceResult:
         print("FEMA COMPLIANCE ANALYSIS RESULTS")
         print("="*70)
         
-        print(f"\nTotal EPZ Population: {self.total_epz_population:,.0f}")
+        print(f"\nTotal EPZ Population (populated blocks only): {self.total_epz_population:,.0f}")
         print(f"Compliant Population: {self.compliant_population:,.0f} ({self.compliance_rate*100:.1f}%)")
         print(f"Non-Compliant Population: {self.noncompliant_population:,.0f} ({(1-self.compliance_rate)*100:.1f}%)")
+        print(f"\nNote: Zero population blocks are included in compliant geometry but")
+        print(f"      excluded from population statistics (no coverage required)")
         
         print("\n--- Low Density Areas (<2000 people/sq mi, requires ≥60 dBC) ---")
         ld = self.low_density_stats
@@ -121,9 +130,13 @@ def calculate_fema_compliance_vector(
     
     This is the core analysis function that:
     1. Clips census blocks to EPZ boundary
-    2. Determines required SPL based on population density
-    3. Intersects with appropriate acoustic contours
-    4. Calculates population coverage statistics
+    2. Filters out zero population blocks (included in compliant geometry)
+    3. Determines required SPL based on population density
+    4. Intersects with appropriate acoustic contours
+    5. Calculates population coverage statistics
+    
+    Zero population blocks are automatically included in compliant geometry since
+    they require no coverage (no people to alert).
     
     Args:
         census_gdf: GeoDataFrame with census blocks containing:
@@ -154,18 +167,30 @@ def calculate_fema_compliance_vector(
     print(f"  ✅ {len(epz_census_blocks)} census blocks within EPZ")
     print(f"  Total EPZ population: {epz_census_blocks['population'].sum():,.0f}")
     
-    # Step 2: Categorize blocks by density
-    print("\nStep 2: Categorizing census blocks by density threshold...")
-    low_density_blocks = epz_census_blocks[epz_census_blocks['density'] < density_threshold]
-    high_density_blocks = epz_census_blocks[epz_census_blocks['density'] >= density_threshold]
+    # Step 2: Filter out zero population blocks (they don't require coverage)
+    print("\nStep 2: Filtering zero population blocks...")
+    zero_pop_blocks = epz_census_blocks[epz_census_blocks['population'] == 0]
+    populated_blocks = epz_census_blocks[epz_census_blocks['population'] > 0]
+    
+    print(f"  Zero population blocks (excluded from analysis): {len(zero_pop_blocks)} blocks")
+    print(f"  Populated blocks (requiring coverage): {len(populated_blocks)} blocks, "
+          f"{populated_blocks['population'].sum():,.0f} people")
+    
+    if len(populated_blocks) == 0:
+        raise ValueError("No populated census blocks found within EPZ boundary")
+    
+    # Step 3: Categorize populated blocks by density threshold
+    print("\nStep 3: Categorizing populated blocks by density threshold...")
+    low_density_blocks = populated_blocks[populated_blocks['density'] < density_threshold]
+    high_density_blocks = populated_blocks[populated_blocks['density'] >= density_threshold]
     
     print(f"  Low density (<{density_threshold:.0f}): {len(low_density_blocks)} blocks, "
           f"{low_density_blocks['population'].sum():,.0f} people")
     print(f"  High density (≥{density_threshold:.0f}): {len(high_density_blocks)} blocks, "
           f"{high_density_blocks['population'].sum():,.0f} people")
     
-    # Step 3: Calculate compliance for each category
-    print("\nStep 3: Calculating compliance by density category...")
+    # Step 4: Calculate compliance for each category
+    print("\nStep 4: Calculating compliance by density category...")
     
     # Low density: requires 60 dBC
     print("  Processing low density blocks (≥60 dBC requirement)...")
@@ -183,8 +208,8 @@ def calculate_fema_compliance_vector(
         requirement_dbc=70
     )
     
-    # Step 4: Combine results
-    print("\nStep 4: Combining results...")
+    # Step 5: Combine results
+    print("\nStep 5: Combining results...")
     all_block_details = low_density_results + high_density_results
     
     # Aggregate statistics
@@ -223,11 +248,19 @@ def calculate_fema_compliance_vector(
     # Step 5: Create combined geometries
     print("\nStep 5: Creating combined compliance geometries...")
     
+    # Compliant areas include all blocks that meet requirements
     compliant_polygons = [
         block['compliant_geometry'] 
         for block in all_block_details 
         if block['compliant_geometry'] is not None and not block['compliant_geometry'].is_empty
     ]
+    
+    # Add zero population blocks to compliant geometry (no coverage required)
+    if len(zero_pop_blocks) > 0:
+        print(f"  Adding {len(zero_pop_blocks)} zero-population blocks to compliant areas...")
+        for idx, row in zero_pop_blocks.iterrows():
+            if row.geometry is not None and not row.geometry.is_empty:
+                compliant_polygons.append(row.geometry)
     
     noncompliant_polygons = [
         block['noncompliant_geometry'] 
@@ -236,12 +269,12 @@ def calculate_fema_compliance_vector(
     ]
     
     if compliant_polygons:
-        compliant_geometry = unary_union(compliant_polygons)
+        compliant_geometry = union_all(compliant_polygons)
     else:
         compliant_geometry = Polygon()  # Empty polygon
     
     if noncompliant_polygons:
-        noncompliant_geometry = unary_union(noncompliant_polygons)
+        noncompliant_geometry = union_all(noncompliant_polygons)
     else:
         noncompliant_geometry = Polygon()  # Empty polygon
     
@@ -263,6 +296,112 @@ def calculate_fema_compliance_vector(
     
     return result
 
+def run_fema_compliance_from_gui(
+    census_gdf: gpd.GeoDataFrame,
+    combined_contour_file: str,
+    epz_boundary_file: str = None,
+    epz_boundary_gdf: gpd.GeoDataFrame = None,
+    output_directory: str = None
+) -> FEMAComplianceResult:
+    """
+    High-level wrapper for running FEMA compliance from GUI.
+    
+    This function orchestrates the entire workflow:
+    - Loads acoustic contours (60 & 70 dBC)
+    - Loads or uses provided EPZ boundary
+    - Runs compliance analysis
+    - Exports results to GeoJSON files
+    
+    Args:
+        census_gdf: Census block GeoDataFrame from StudyArea
+        combined_contour_file: Path to combined acoustic contour GeoJSON
+        epz_boundary_file: Path to EPZ boundary file (optional if epz_boundary_gdf provided)
+        epz_boundary_gdf: Pre-loaded EPZ boundary GeoDataFrame (optional if epz_boundary_file provided)
+        output_directory: Optional directory for output files (defaults to same as input)
+    
+    Returns:
+        FEMAComplianceResult object with geometries and statistics
+        
+    Raises:
+        ValueError: If required contour levels not found or neither EPZ source provided
+        FileNotFoundError: If input files don't exist
+    """
+    import os
+    
+    if epz_boundary_file is None and epz_boundary_gdf is None:
+        raise ValueError("Must provide either epz_boundary_file or epz_boundary_gdf")
+    
+    print("\n" + "="*70)
+    print("FEMA COMPLIANCE WORKFLOW")
+    print("="*70)
+    
+    # Step 1: Load acoustic contours
+    print("\nLoading acoustic contours...")
+    contour_60dbc = load_acoustic_contour_from_geojson(combined_contour_file, level=60.0)
+    contour_70dbc = load_acoustic_contour_from_geojson(combined_contour_file, level=70.0)
+    
+    # Step 2: Load or use provided EPZ boundary
+    print("\nLoading EPZ boundary...")
+    if epz_boundary_gdf is not None:
+        print("  Using pre-loaded EPZ boundary (avoiding redundant file I/O)")
+        epz_boundary = epz_boundary_gdf.union_all()
+    else:
+        epz_boundary = load_epz_from_file(epz_boundary_file)
+    
+    # Step 3: Run analysis
+    print("\nRunning FEMA compliance analysis...")
+    result = calculate_fema_compliance_vector(
+        census_gdf=census_gdf,
+        acoustic_contour_60dbc=contour_60dbc,
+        acoustic_contour_70dbc=contour_70dbc,
+        epz_boundary=epz_boundary
+    )
+    
+    # Step 4: Print summary
+    result.print_summary()
+    
+    # Step 5: Export results
+    print("\nExporting results to GeoJSON...")
+    
+    # Determine output directory
+    if output_directory is None:
+        output_directory = os.path.dirname(combined_contour_file)
+    
+    # Generate output filenames
+    base_name = os.path.splitext(os.path.basename(combined_contour_file))[0]
+    compliant_file = os.path.join(output_directory, f"{base_name}_fema_compliant.geojson")
+    noncompliant_file = os.path.join(output_directory, f"{base_name}_fema_noncompliant.geojson")
+    
+    export_compliance_to_geojson(
+        result,
+        compliant_filename=compliant_file,
+        noncompliant_filename=noncompliant_file
+    )
+    
+    # Export compliance metrics by county to CSV
+    csv_file = os.path.join(output_directory, f"{base_name}_fema_compliance_metrics.csv")
+    export_compliance_metrics_csv(result, csv_file)
+    
+    # Attach file paths to result for GUI access
+    result.compliant_file_path = compliant_file
+    result.noncompliant_file_path = noncompliant_file
+    result.metrics_csv_path = csv_file
+    
+    # Step 6: Export categorized census blocks for validation
+    print("\nExporting categorized census blocks for validation...")
+    try:
+        census_files = export_census_blocks_by_density(
+            census_gdf=census_gdf,
+            epz_boundary=epz_boundary,
+            output_directory=output_directory
+        )
+        print(f"  ✅ Census block files exported for validation")
+    except Exception as e:
+        print(f"  ⚠️  Could not export census blocks: {e}")
+    
+    print("\n✅ FEMA compliance workflow complete!")
+    
+    return result
 
 # ============================================================================
 # HELPER FUNCTIONS
@@ -404,6 +543,252 @@ def _calculate_block_compliance(
     return results
 
 
+def export_census_blocks_by_density(
+    census_gdf: gpd.GeoDataFrame,
+    epz_boundary: Union[Polygon, MultiPolygon],
+    output_directory: str = None,
+    density_threshold: float = 2000.0
+):
+    """
+    Export census blocks categorized by population density for visualization.
+    
+    Creates three separate GeoJSON files:
+    1. High density blocks (>=2000 people/sq mi)
+    2. Low density blocks (<2000 people/sq mi, excluding zero population)
+    3. Zero population blocks
+    
+    Args:
+        census_gdf: Census block GeoDataFrame with population and density
+        epz_boundary: EPZ boundary polygon to clip census blocks
+        output_directory: Directory for output files (defaults to current directory)
+        density_threshold: Population density threshold (default 2000 people/sq mi)
+    
+    Returns:
+        Dictionary with paths to the three output files
+    """
+    import os
+    
+    if output_directory is None:
+        output_directory = os.getcwd()
+    
+    print("\n" + "="*70)
+    print("EXPORTING CENSUS BLOCKS BY DENSITY")
+    print("="*70)
+    
+    # Step 1: Clip census blocks to EPZ
+    print("\nStep 1: Clipping census blocks to EPZ boundary...")
+    epz_census_blocks = _clip_census_to_epz(census_gdf, epz_boundary)
+    
+    if len(epz_census_blocks) == 0:
+        raise ValueError("No census blocks found within EPZ boundary")
+    
+    print(f"  ✅ {len(epz_census_blocks)} census blocks within EPZ")
+    
+    # Step 2: Categorize blocks
+    print("\nStep 2: Categorizing census blocks...")
+    
+    # Zero population blocks
+    zero_pop_blocks = epz_census_blocks[epz_census_blocks['population'] == 0].copy()
+    
+    # Non-zero population blocks
+    non_zero_blocks = epz_census_blocks[epz_census_blocks['population'] > 0].copy()
+    
+    # Split non-zero into high and low density
+    high_density_blocks = non_zero_blocks[non_zero_blocks['density'] >= density_threshold].copy()
+    low_density_blocks = non_zero_blocks[non_zero_blocks['density'] < density_threshold].copy()
+    
+    print(f"  High density (≥{density_threshold:.0f} ppl/sq mi): {len(high_density_blocks)} blocks, "
+          f"{high_density_blocks['population'].sum():,.0f} people")
+    print(f"  Low density (<{density_threshold:.0f} ppl/sq mi): {len(low_density_blocks)} blocks, "
+          f"{low_density_blocks['population'].sum():,.0f} people")
+    print(f"  Zero population: {len(zero_pop_blocks)} blocks")
+    
+    # Step 3: Add category labels and styling info
+    print("\nStep 3: Adding category labels...")
+    
+    high_density_blocks['category'] = 'HIGH_DENSITY'
+    high_density_blocks['category_desc'] = f'≥{density_threshold:.0f} people/sq mi (requires 70 dBC)'
+    high_density_blocks['fill_color'] = '#FF0000'  # Red
+    high_density_blocks['stroke_color'] = '#990000'
+    
+    low_density_blocks['category'] = 'LOW_DENSITY'
+    low_density_blocks['category_desc'] = f'<{density_threshold:.0f} people/sq mi (requires 60 dBC)'
+    low_density_blocks['fill_color'] = '#FFFF00'  # Yellow
+    low_density_blocks['stroke_color'] = '#999900'
+    
+    zero_pop_blocks['category'] = 'ZERO_POPULATION'
+    zero_pop_blocks['category_desc'] = 'No population (no coverage required)'
+    zero_pop_blocks['fill_color'] = '#CCCCCC'  # Gray
+    zero_pop_blocks['stroke_color'] = '#666666'
+    
+    # Step 4: Export to GeoJSON files
+    print("\nStep 4: Exporting to GeoJSON files...")
+    
+    output_files = {}
+    
+    # Export high density
+    if len(high_density_blocks) > 0:
+        high_density_file = os.path.join(output_directory, 'census_blocks_high_density.geojson')
+        high_density_blocks.to_file(high_density_file, driver='GeoJSON')
+        output_files['high_density'] = high_density_file
+        print(f"  ✅ High density: {high_density_file}")
+    else:
+        print(f"  ⚠️  No high density blocks to export")
+    
+    # Export low density
+    if len(low_density_blocks) > 0:
+        low_density_file = os.path.join(output_directory, 'census_blocks_low_density.geojson')
+        low_density_blocks.to_file(low_density_file, driver='GeoJSON')
+        output_files['low_density'] = low_density_file
+        print(f"  ✅ Low density: {low_density_file}")
+    else:
+        print(f"  ⚠️  No low density blocks to export")
+    
+    # Export zero population
+    if len(zero_pop_blocks) > 0:
+        zero_pop_file = os.path.join(output_directory, 'census_blocks_zero_population.geojson')
+        zero_pop_blocks.to_file(zero_pop_file, driver='GeoJSON')
+        output_files['zero_population'] = zero_pop_file
+        print(f"  ✅ Zero population: {zero_pop_file}")
+    else:
+        print(f"  ⚠️  No zero population blocks to export")
+    
+    # Also create a combined file with all blocks
+    combined_blocks = gpd.GeoDataFrame(
+        pd.concat([high_density_blocks, low_density_blocks, zero_pop_blocks], ignore_index=True),
+        crs=epz_census_blocks.crs
+    )
+    combined_file = os.path.join(output_directory, 'census_blocks_all_categories.geojson')
+    combined_blocks.to_file(combined_file, driver='GeoJSON')
+    output_files['combined'] = combined_file
+    print(f"  ✅ Combined (all categories): {combined_file}")
+    
+    print("\n" + "="*70)
+    print(f"✅ Exported {len(output_files)} census block files")
+    print("="*70 + "\n")
+    
+    return output_files
+
+
+def export_compliance_metrics_csv(
+    result: FEMAComplianceResult,
+    output_filename: str
+):
+    """
+    Export FEMA compliance metrics by county to CSV.
+    
+    Creates a CSV with compliance statistics broken down by county,
+    plus a total row for the entire EPZ.
+    
+    Args:
+        result: FEMAComplianceResult object with block_details
+        output_filename: Path to output CSV file
+    """
+    import csv
+    from collections import defaultdict
+    
+    print(f"\nExporting compliance metrics by county to CSV...")
+    
+    # Extract county FIPS from GEOID (first 5 characters: SS CCC where SS=state, CCC=county)
+    # GEOID format: SSCCCTTTTTTGGGG (state, county, tract, block group, block)
+    
+    county_stats = defaultdict(lambda: {
+        'total_population': 0.0,
+        'compliant_population': 0.0,
+        'noncompliant_population': 0.0,
+        'num_blocks': 0,
+        'low_density_blocks': 0,
+        'high_density_blocks': 0
+    })
+    
+    # Aggregate by county
+    for block in result.block_details:
+        geoid = block['geoid']
+        county_fips = geoid[:5]  # Extract state + county FIPS
+        
+        stats = county_stats[county_fips]
+        stats['total_population'] += block['total_population']
+        stats['compliant_population'] += block['compliant_population']
+        stats['noncompliant_population'] += block['noncompliant_population']
+        stats['num_blocks'] += 1
+        
+        # Track density categories
+        if block['requirement_dbc'] == 60:
+            stats['low_density_blocks'] += 1
+        elif block['requirement_dbc'] == 70:
+            stats['high_density_blocks'] += 1
+    
+    # Calculate compliance rates
+    for county_fips, stats in county_stats.items():
+        if stats['total_population'] > 0:
+            stats['compliance_rate'] = stats['compliant_population'] / stats['total_population']
+        else:
+            stats['compliance_rate'] = 0.0
+    
+    # Write CSV
+    with open(output_filename, 'w', newline='') as csvfile:
+        fieldnames = [
+            'county_fips',
+            'num_blocks',
+            'low_density_blocks',
+            'high_density_blocks',
+            'total_population',
+            'compliant_population',
+            'noncompliant_population',
+            'compliance_rate',
+            'compliance_percent'
+        ]
+        
+        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+        writer.writeheader()
+        
+        # Write county rows (sorted by FIPS)
+        for county_fips in sorted(county_stats.keys()):
+            stats = county_stats[county_fips]
+            writer.writerow({
+                'county_fips': county_fips,
+                'num_blocks': stats['num_blocks'],
+                'low_density_blocks': stats['low_density_blocks'],
+                'high_density_blocks': stats['high_density_blocks'],
+                'total_population': f"{stats['total_population']:.2f}",
+                'compliant_population': f"{stats['compliant_population']:.2f}",
+                'noncompliant_population': f"{stats['noncompliant_population']:.2f}",
+                'compliance_rate': f"{stats['compliance_rate']:.6f}",
+                'compliance_percent': f"{stats['compliance_rate']*100:.2f}%"
+            })
+        
+        # Write total EPZ row
+        writer.writerow({
+            'county_fips': 'TOTAL_EPZ',
+            'num_blocks': sum(s['num_blocks'] for s in county_stats.values()),
+            'low_density_blocks': sum(s['low_density_blocks'] for s in county_stats.values()),
+            'high_density_blocks': sum(s['high_density_blocks'] for s in county_stats.values()),
+            'total_population': f"{result.total_epz_population:.2f}",
+            'compliant_population': f"{result.compliant_population:.2f}",
+            'noncompliant_population': f"{result.noncompliant_population:.2f}",
+            'compliance_rate': f"{result.compliance_rate:.6f}",
+            'compliance_percent': f"{result.compliance_rate*100:.2f}%"
+        })
+    
+    print(f"  ✅ Wrote compliance metrics to: {output_filename}")
+    
+    # Print summary to console
+    print(f"\n  Summary by County:")
+    print(f"  {'County FIPS':<15} {'Blocks':<10} {'Population':<15} {'Compliant':<15} {'Rate':<10}")
+    print(f"  {'-'*70}")
+    
+    for county_fips in sorted(county_stats.keys()):
+        stats = county_stats[county_fips]
+        print(f"  {county_fips:<15} {stats['num_blocks']:<10} "
+              f"{stats['total_population']:>14,.0f} {stats['compliant_population']:>14,.0f} "
+              f"{stats['compliance_rate']*100:>8.1f}%")
+    
+    print(f"  {'-'*70}")
+    print(f"  {'TOTAL EPZ':<15} {sum(s['num_blocks'] for s in county_stats.values()):<10} "
+          f"{result.total_epz_population:>14,.0f} {result.compliant_population:>14,.0f} "
+          f"{result.compliance_rate*100:>8.1f}%")
+
+
 # ============================================================================
 # FILE I/O FUNCTIONS
 # ============================================================================
@@ -513,7 +898,7 @@ def load_acoustic_contour_from_geojson(
         raise ValueError(f"No features found with Z_LEVEL={level} in {geojson_file}")
     
     # Union all polygons at this level
-    contour_geom = level_features.unary_union
+    contour_geom = level_features.union_all()
     
     print(f"✅ Loaded {level} dBC contour from {geojson_file}: {contour_geom.geom_type}")
     
@@ -533,7 +918,7 @@ def load_epz_from_file(epz_file: str) -> Union[Polygon, MultiPolygon]:
     gdf = gpd.read_file(epz_file)
     
     # Union all features (in case EPZ is stored as multiple polygons)
-    epz_geom = gdf.unary_union
+    epz_geom = gdf.union_all()
     
     print(f"✅ Loaded EPZ boundary from {epz_file}: {epz_geom.geom_type}")
     

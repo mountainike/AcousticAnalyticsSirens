@@ -23,10 +23,12 @@ class CalculationWorker(QThread):
         self.parameters = parameters
         self.progress_signals = progress_signals
         self._is_cancelled = False
-    
+        self.combined_contour = None  # Store combined contour if generated
+        self.study_area = None
+
     def run(self):
         """Execute the calculation in a separate thread."""
-        CalcSirens(
+        self.combined_contour, self.study_area = CalcSirens(
             self.siren_list, 
             self.parameters, 
             self.progress_signals,
@@ -59,7 +61,9 @@ class SirenProgressDialog(QDialog):
         self.siren_list = siren_list
         self.parameters = parameters
         self.calculation_successful = False
-        
+        self.combined_contour = None  # Store combined contour from worker
+        self.study_area = None
+
         # Set up the dialog
         self.setWindowTitle("Calculating Siren Contours")
         self.setModal(True)
@@ -177,6 +181,10 @@ class SirenProgressDialog(QDialog):
         # Wait for thread to finish
         self.worker.wait()
         
+        # Capture combined contour and study area from worker (will be None for individual mode)
+        self.combined_contour = self.worker.combined_contour
+        self.study_area = self.worker.study_area
+
         if success:
             # Calculation completed successfully - auto-close the dialog
             self.siren_label.setText("Calculation complete!")
@@ -226,9 +234,11 @@ class SirenProgressDialog(QDialog):
         Get the result of the calculation.
         
         Returns:
-            bool: True if calculation was successful, False if cancelled or failed
+            tuple: (success: bool, combined_contour: CombinedContour or None)
+                - success: True if calculation completed successfully
+                - combined_contour: CombinedContour object if combined mode, None for individual mode
         """
-        return self.calculation_successful
+        return self.calculation_successful, self.combined_contour, self.study_area
 
 
 # Example usage function
@@ -242,7 +252,7 @@ def run_siren_calculation_with_progress(siren_list, parameters, parent_widget=No
         parent_widget: Parent Qt widget (optional)
     
     Returns:
-        bool: True if calculation completed successfully
+        tuple: (success: bool, combined_contour: CombinedContour or None, study_area)
     
     Example:
         ```python

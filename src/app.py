@@ -2,6 +2,7 @@ import os
 import json
 import pandas as pd
 import geopandas as gpd
+import zipfile
 import re
 from csv_importer import SmartCSVImporter
 
@@ -9,7 +10,7 @@ from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QDockWidget, QWidget, QVBoxLayout, 
     QPushButton, QLabel, QLineEdit, QComboBox, QMessageBox, QFileDialog, 
     QTabWidget, QFormLayout, QHBoxLayout, QMenu, QSpinBox, QDoubleSpinBox,
-    QGroupBox, QFrame
+    QGroupBox, QFrame, QCheckBox
 )
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -164,7 +165,8 @@ class SirenAnalysisApp(QMainWindow):
         self.setWindowTitle("Siren Analysis Desktop App")
         self.setGeometry(100, 100, 1200, 800)
         
-        self.siren_objects = [] # Stores Siren class in a list
+        self.siren_objects = []
+        self.combined_contour = None  # Storage for combined contour object # Stores Siren class in a list
         self.siren_data = {} # Stores dictionary representations for JS sync
 
         # Load the available sirens from the appropriate folder
@@ -403,6 +405,88 @@ class SirenAnalysisApp(QMainWindow):
 
         # Launch the tab
         tab_widget.addTab(calc_tab, "Calculation")
+        
+        # --- FEMA Tab ---
+        fema_tab = QWidget()
+        fema_layout = QVBoxLayout(fema_tab)
+        
+        # Add a title
+        fema_title = QLabel("FEMA Compliance")
+        fema_title.setStyleSheet("font-weight: bold; font-size: 14px;")
+        fema_layout.addWidget(fema_title)
+        
+        # Add description of FEMA process
+        fema_description = QLabel(
+            "FEMA compliance requires:\n\n"
+            "• 60 dBC coverage for areas with\n"
+            "  population density < 2,000 per sq mi\n\n"
+            "• 70 dBC coverage for areas with\n"
+            "  population density ≥ 2,000 per sq mi"
+        )
+        fema_description.setWordWrap(True)
+        fema_description.setStyleSheet("padding: 10px; background-color: #f0f0f0; border-radius: 5px;")
+        fema_layout.addWidget(fema_description)
+        
+        # Add some spacing
+        fema_layout.addSpacing(10)
+        
+        # EPZ Boundary section
+        epz_label = QLabel("Emergency Planning Zone (EPZ) Boundary:")
+        epz_label.setStyleSheet("font-weight: bold;")
+        fema_layout.addWidget(epz_label)
+        
+        # File selection layout
+        epz_file_layout = QHBoxLayout()
+        self.epz_file_label = QLabel("No file selected")
+        self.epz_file_label.setStyleSheet("padding: 5px; background-color: white; border: 1px solid #ccc;")
+        epz_file_layout.addWidget(self.epz_file_label)
+        
+        self.epz_select_button = QPushButton("Select File...")
+        self.epz_select_button.clicked.connect(self._select_epz_file)
+        epz_file_layout.addWidget(self.epz_select_button)
+        
+        fema_layout.addLayout(epz_file_layout)
+        
+        # Show/Hide EPZ checkbox
+        self.epz_show_checkbox = QCheckBox("Show EPZ Boundary on Map")
+        self.epz_show_checkbox.setChecked(True)  # Default to showing the boundary
+        self.epz_show_checkbox.setEnabled(False)  # Disabled until a boundary is loaded
+        self.epz_show_checkbox.stateChanged.connect(self._toggle_epz_visibility)
+        fema_layout.addWidget(self.epz_show_checkbox)
+        
+        # Add spacing
+        fema_layout.addSpacing(20)
+        
+        # Calculate FEMA Compliance button (centered and initially disabled)
+        button_container = QHBoxLayout()
+        button_container.addStretch()
+        
+        self.fema_calc_button = QPushButton("Calculate FEMA Compliance")
+        self.fema_calc_button.setEnabled(False)  # Initially disabled
+        self.fema_calc_button.setStyleSheet("padding: 10px; font-weight: bold;")
+        self.fema_calc_button.clicked.connect(self._calculate_fema_compliance)
+        button_container.addWidget(self.fema_calc_button)
+        
+        button_container.addStretch()
+        fema_layout.addLayout(button_container)
+        
+        # Status label for feedback
+        self.fema_status_label = QLabel("")
+        self.fema_status_label.setWordWrap(True)
+        self.fema_status_label.setStyleSheet("padding: 10px; color: #666;")
+        fema_layout.addWidget(self.fema_status_label)
+        
+        # Add stretch to push content to the top
+        fema_layout.addStretch()
+        
+        tab_widget.addTab(fema_tab, "FEMA")
+        
+        # Initialize FEMA state tracking
+        self.epz_boundary_path = None
+        self.epz_boundary_loaded = False
+        self.epz_boundary_gdf = None
+        self.combined_contour_displayed = False
+        
         # Add the tab widget to the main layout
         layout.addWidget(tab_widget)
 
@@ -431,6 +515,10 @@ class SirenAnalysisApp(QMainWindow):
             # Send to JavaScript - handle combined contours (None) vs individual
             if siren is None:
                 self._call_js_method('displayContours', geojson_string, 'combined_contours', 'Combined Contours')
+                # Combined contours are being displayed, update FEMA button state
+                if self.contour_mode in ['combined_max', 'combined_sum']:
+                    self.combined_contour_displayed = True
+                    self._update_fema_button_state()
             else:
                 self._call_js_method('displayContours', geojson_string, siren.id, siren.name)
 
@@ -446,6 +534,8 @@ class SirenAnalysisApp(QMainWindow):
     def _clear_contours(self):
         """Clears all contour layers from the map."""
         self._call_js_method('clearContours')
+        self.combined_contour_displayed = False
+        self._update_fema_button_state()
         self.update_status("Contours cleared from map")
     
     # --- Data Flow Handlers ---
@@ -495,7 +585,10 @@ class SirenAnalysisApp(QMainWindow):
         js_args = []
         
         for arg in args:
-            if isinstance(arg, str):
+            if isinstance(arg, bool):
+                # Handle booleans - convert Python True/False to JavaScript true/false
+                js_args.append('true' if arg else 'false')
+            elif isinstance(arg, str):
                 # Check if it looks like JSON (starts with { or [)
                 if arg.strip().startswith(('{', '[')):
                     # It's JSON - escape it properly for JavaScript string literal
@@ -663,32 +756,25 @@ class SirenAnalysisApp(QMainWindow):
         self._call_js_method('clearContours')
         self.update_status("Clearing old contours...")
 
-        import glob
-        old_contour_files = glob.glob("GIS_Out\\*_dbc.geojson")
-        for file_path in old_contour_files:
-            try:
-                os.remove(file_path)
-                print(f"Deleted old contour file: {file_path}")
-            except Exception as e:
-                print(f"Warning: Could not delete {file_path}: {e}")
-
         # Gather parameters from GUI inputs
         parameters = {
             "grid_spacing_m": float(self.grid_spacing_input.text()),
             "calc_distance_m": float(self.calc_distance_input.value()),
             "grid_height_m": float(self.grid_height_input.text()),
-            "smallest_feature_ac": float(self.feature_size_input.text()),
+            "smallest_feature_acres": float(self.feature_size_input.text()),
             "temperature_c": float(self.temperature_input.text()),
             "relative_humidity_pct": float(self.humidity_input.text()),
             "atm_pressure_kpa": float(self.pressure_input.text()),
-            "meteorlogical_factor": float(self.C0_input.text()),
+            "meteorological_factor": float(self.C0_input.text()),
             'contour_mode': self.contour_mode
         }        
+        # Store parameters as instance variables for later use
+        self.calc_params = parameters
         
         self.update_status(f"Starting calculation for {len(self.siren_objects)} sirens...")
         
         # Run calculation with progress dialog (BLOCKS until complete or cancelled)
-        success = run_siren_calculation_with_progress(
+        success, self.combined_contour, self.study_area = run_siren_calculation_with_progress(
             siren_list=self.siren_objects,
             parameters=parameters,
             parent_widget=self
@@ -713,22 +799,32 @@ class SirenAnalysisApp(QMainWindow):
         contours_loaded = 0
 
         if self.contour_mode in ['combined_max', 'combined_sum']:
-            # Combined mode: only load the combined contour file
-            combined_filename = "GIS_Out\\Combined_Contours_dbc.geojson"
-            if os.path.exists(combined_filename):
-                self._load_and_send_contours_to_map(combined_filename, None)
-                contours_loaded = 1
+            # Combined mode: use the combined_contour object to get the correct filepath
+            if self.combined_contour and hasattr(self.combined_contour, 'contour_file_path'):
+                combined_filename = self.combined_contour.contour_file_path
+                print(f"Looking for combined contour file: {combined_filename}")
+                if os.path.exists(combined_filename):
+                    print(f"✅ Found combined contour file, loading...")
+                    self._load_and_send_contours_to_map(combined_filename, None)
+                    contours_loaded = 1
+                else:
+                    print(f"❌ Combined contour file not found: {combined_filename}")
+            else:
+                print("❌ No combined contour object returned from calculation")
         else:
             for siren in self.siren_objects:
-                # Generate the expected filename
-                base_filename = siren.generate_unique_filename()
-                geojson_path = f"{base_filename}_dbc.geojson"
+                # Check if siren already has the contour file path stored
+                if hasattr(siren, 'contour_file_path') and siren.contour_file_path:
+                    geojson_path = siren.contour_file_path
+                else:
+                    # Fallback: try to find it (this shouldn't normally happen)
+                    print(f"Warning: No contour path stored for {siren.name}, attempting to locate...")
+                    continue  # Skip this siren
                 
                 print(f"Looking for contour file: {geojson_path}")
                 
                 if os.path.exists(geojson_path):
                     print(f"✅ Found contour file, loading...")
-                    siren.contour_file_path = geojson_path  # Store it
                     self._load_and_send_contours_to_map(geojson_path, siren)
                     contours_loaded += 1
                 else:
@@ -878,7 +974,11 @@ class SirenAnalysisApp(QMainWindow):
             # Check if we're in combined mode
             if self.contour_mode in ['combined_max', 'combined_sum']:
                 # Combined mode: export the single combined contour
-                combined_geojson = os.path.join('GIS_out', 'Combined_Contours_dbc.geojson')
+                if self.combined_contour and hasattr(self.combined_contour, 'contour_file_path'):
+                    combined_geojson = self.combined_contour.contour_file_path
+                else:
+                    QMessageBox.warning(self, "Export Error", "Combined contour not found or has no file path.")
+                    return False                
                 
                 if os.path.exists(combined_geojson):
                     export_filename = "Combined_Contours.shp"
@@ -896,7 +996,16 @@ class SirenAnalysisApp(QMainWindow):
                     # Check if siren has a contour file path
                     if not hasattr(siren, 'contour_file_path') or not siren.contour_file_path:
                         # Try to find the contour file by generating expected filename
-                        base_filename = siren.generate_unique_filename()
+                        base_filename = siren.generate_unique_filename(
+                                        grid_spacing_m=float(self.grid_spacing_input.text()),
+                                        grid_height_m=float(self.grid_height_input.text()),
+                                        calc_distance_m=float(self.calc_distance_input.value()),
+                                        temperature_c=float(self.temperature_input.text()),
+                                        relative_humidity_pct=float(self.humidity_input.text()),
+                                        atm_pressure_kpa=float(self.pressure_input.text()),
+                                        meteorological_factor=float(self.C0_input.text()),
+                                        smallest_feature_acres=float(self.feature_size_input.text())
+)
                         geojson_path = f"{base_filename}_dbc.geojson"
                     else:
                         geojson_path = siren.contour_file_path
@@ -1058,20 +1167,383 @@ class SirenAnalysisApp(QMainWindow):
     def _set_individual_contours_mode(self):
         """Sets contour display mode to Individual Contours."""
         self.contour_mode = 'individual'
+        self.combined_contour_displayed = False
         self._call_js_method('setContourDisplayMode', 'individual')
         self.update_status("Contour display mode: Individual")
+        self._update_fema_button_state()
     
     def _set_combined_max_mode(self):
         """Sets contour display mode to Combined (Max)."""
         self.contour_mode = 'combined_max'
+        self.combined_contour_displayed = True
         self._call_js_method('setContourDisplayMode', 'combined_max')
         self.update_status("Contour display mode: Combined (Max)")
+        self._update_fema_button_state()
     
     def _set_combined_sum_mode(self):
         """Sets contour display mode to Combined (Sum)."""
         self.contour_mode = 'combined_sum'
+        self.combined_contour_displayed = True
         self._call_js_method('setContourDisplayMode', 'combined_sum')
         self.update_status("Contour display mode: Combined (Sum)")
+        self._update_fema_button_state()
+    
+    # --- FEMA Compliance Methods ---
+    
+    def _select_epz_file(self):
+        """Opens file dialog to select EPZ boundary file (shapefile, geojson, or KMZ)."""
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select EPZ Boundary File",
+            "",
+            "Shapefiles (*.shp);;GeoJSON Files (*.geojson *.json);;KML/KMZ Files (*.kml *.kmz);;All Files (*)"
+        )
+        
+        if file_path:
+            try:
+                # Handle KMZ files (compressed KML)
+                if file_path.lower().endswith('.kmz'):
+                    print("\n=== Loading KMZ file ===")
+                    import zipfile
+                    
+                    # Get path to helper_files directory
+                    src_dir = os.path.dirname(os.path.abspath(__file__))
+                    parent_dir = os.path.dirname(src_dir)
+                    helper_dir = os.path.join(parent_dir, 'helper_files')
+                    os.makedirs(helper_dir, exist_ok=True)
+                    
+                    # Extract KML from KMZ (which is a zip file)
+                    print(f"Extracting KML from KMZ: {file_path}")
+                    with zipfile.ZipFile(file_path, 'r') as kmz:
+                        # List all files in the archive
+                        print(f"  Files in KMZ: {kmz.namelist()}")
+                        
+                        # KMZ files typically contain a doc.kml file
+                        kml_files = [name for name in kmz.namelist() if name.lower().endswith('.kml')]
+                        
+                        if not kml_files:
+                            raise ValueError("No KML file found in KMZ archive")
+                        
+                        # Extract the first KML file
+                        kml_file = kml_files[0]
+                        print(f"  Extracting: {kml_file}")
+                        temp_kml_path = os.path.join(helper_dir, 'extracted_epz_boundary.kml')
+                        
+                        with open(temp_kml_path, 'wb') as f:  # Write as binary
+                            f.write(kmz.read(kml_file))
+                    
+                    print(f"  KML extracted to: {temp_kml_path}")
+                    
+                    # Try to read the KML file
+                    gdf = self._read_kml_file(temp_kml_path)
+                    
+                    # Clean up temp file after reading
+                    try:
+                        os.unlink(temp_kml_path)
+                    except:
+                        pass  # Don't fail if cleanup fails
+                    
+                elif file_path.lower().endswith('.kml'):
+                    print("\n=== Loading KML file ===")
+                    gdf = self._read_kml_file(file_path)
+                    
+                else:
+                    # Handle regular files (shapefile, geojson)
+                    print(f"\n=== Loading {file_path} ===")
+                    gdf = gpd.read_file(file_path)
+                
+                # Validate that we got some data
+                if gdf is None or len(gdf) == 0:
+                    raise ValueError("File loaded but contains no features")
+                
+                print(f"✅ Loaded {len(gdf)} feature(s)")
+                print(f"   CRS: {gdf.crs}")
+                print(f"   Bounds: {gdf.total_bounds}")
+                
+                # Convert to GeoJSON for display
+                geojson_str = gdf.to_json()
+                
+                # Send to JavaScript to display on map
+                self._call_js_method('displayEPZBoundary', geojson_str)
+                
+                # Update UI state
+                self.epz_boundary_path = file_path
+                self.epz_boundary_loaded = True
+                self.epz_boundary_gdf = gdf
+
+                self.epz_file_label.setText(os.path.basename(file_path))
+                self.fema_status_label.setText("EPZ boundary loaded successfully.")
+                self.fema_status_label.setStyleSheet("padding: 10px; color: green;")
+                
+                # Enable and check the show/hide checkbox
+                self.epz_show_checkbox.setEnabled(True)
+                self.epz_show_checkbox.setChecked(True)
+                
+                # Update button state
+                self._update_fema_button_state()
+                
+                self.update_status(f"Loaded EPZ boundary: {os.path.basename(file_path)}")
+                
+            except Exception as e:
+                error_msg = f"Failed to load EPZ boundary file:\n{str(e)}"
+                print(f"\n❌ Error: {error_msg}")
+                import traceback
+                traceback.print_exc()
+                
+                QMessageBox.critical(
+                    self,
+                    "Error",
+                    error_msg
+                )
+                self.fema_status_label.setText(f"Error loading file: {str(e)}")
+                self.fema_status_label.setStyleSheet("padding: 10px; color: red;")
+
+    def _read_kml_file(self, kml_path):
+        """
+        Attempts to read a KML file using multiple methods.
+        
+        Args:
+            kml_path: Path to KML file
+            
+        Returns:
+            GeoDataFrame with the KML contents
+            
+        Raises:
+            ValueError: If file cannot be read
+        """
+        print(f"Attempting to read KML file: {kml_path}")
+        
+        # Method 1: Try with fiona's LIBKML driver
+        try:
+            print("  Method 1: Trying with fiona LIBKML driver...")
+            import fiona
+            fiona.drvsupport.supported_drivers['LIBKML'] = 'rw'
+            gdf = gpd.read_file(kml_path, driver='LIBKML')
+            print("  ✅ Success with LIBKML driver")
+            return gdf
+        except Exception as e1:
+            print(f"  ❌ LIBKML driver failed: {e1}")
+        
+        # Method 2: Try with fiona's KML driver
+        try:
+            print("  Method 2: Trying with fiona KML driver...")
+            import fiona
+            fiona.drvsupport.supported_drivers['KML'] = 'rw'
+            gdf = gpd.read_file(kml_path, driver='KML')
+            print("  ✅ Success with KML driver")
+            return gdf
+        except Exception as e2:
+            print(f"  ❌ KML driver failed: {e2}")
+        
+        # Method 3: Try without specifying driver (let geopandas auto-detect)
+        try:
+            print("  Method 3: Trying auto-detection...")
+            gdf = gpd.read_file(kml_path)
+            print("  ✅ Success with auto-detection")
+            return gdf
+        except Exception as e3:
+            print(f"  ❌ Auto-detection failed: {e3}")
+        
+        # Method 4: Parse KML as XML and extract coordinates manually
+        try:
+            print("  Method 4: Trying manual XML parsing...")
+            gdf = self._parse_kml_xml(kml_path)
+            print("  ✅ Success with XML parsing")
+            return gdf
+        except Exception as e4:
+            print(f"  ❌ XML parsing failed: {e4}")
+        
+        # All methods failed
+        raise ValueError(
+            "Could not read KML file. Tried multiple methods:\n"
+            f"  - LIBKML driver\n"
+            f"  - KML driver\n"
+            f"  - Auto-detection\n"
+            f"  - Manual XML parsing\n"
+            "Please try converting the file to GeoJSON or Shapefile format."
+        )
+
+    def _parse_kml_xml(self, kml_path):
+        """
+        Manually parse KML file as XML and extract geometries.
+        
+        This is a fallback method when fiona/geopandas can't read the KML.
+        Only handles simple Polygon geometries.
+        """
+        import xml.etree.ElementTree as ET
+        from shapely.geometry import Polygon, MultiPolygon
+        
+        print("  Parsing KML as XML...")
+        
+        # Parse the XML
+        tree = ET.parse(kml_path)
+        root = tree.getroot()
+        
+        # KML uses namespaces
+        ns = {'kml': 'http://www.opengis.net/kml/2.2'}
+        
+        # Find all Placemark elements (features)
+        placemarks = root.findall('.//kml:Placemark', ns)
+        print(f"    Found {len(placemarks)} placemark(s)")
+        
+        if not placemarks:
+            raise ValueError("No Placemark elements found in KML")
+        
+        geometries = []
+        properties = []
+        
+        for pm in placemarks:
+            # Get name
+            name_elem = pm.find('.//kml:name', ns)
+            name = name_elem.text if name_elem is not None else "Unnamed"
+            
+            # Try to find Polygon coordinates
+            coords_elem = pm.find('.//kml:Polygon/kml:outerBoundaryIs/kml:LinearRing/kml:coordinates', ns)
+            
+            if coords_elem is not None:
+                # Parse coordinates (format: lon,lat,alt lon,lat,alt ...)
+                coords_text = coords_elem.text.strip()
+                coord_pairs = []
+                
+                for coord_str in coords_text.split():
+                    parts = coord_str.split(',')
+                    if len(parts) >= 2:
+                        lon, lat = float(parts[0]), float(parts[1])
+                        coord_pairs.append((lon, lat))
+                
+                if len(coord_pairs) >= 3:
+                    geom = Polygon(coord_pairs)
+                    geometries.append(geom)
+                    properties.append({'name': name})
+                    print(f"    Extracted polygon: {name}")
+        
+        if not geometries:
+            raise ValueError("No polygon geometries found in KML")
+        
+        # Create GeoDataFrame
+        gdf = gpd.GeoDataFrame(properties, geometry=geometries, crs='EPSG:4326')
+        print(f"    Created GeoDataFrame with {len(gdf)} feature(s)")
+        
+        return gdf
+    
+    def _calculate_fema_compliance(self):
+        """Calculates FEMA compliance for the EPZ boundary using vector analysis."""
+        try:
+            # Update UI - starting
+            self.fema_status_label.setText("Loading census data for EPZ analysis...")
+            self.fema_status_label.setStyleSheet("padding: 10px; color: blue;")
+            self.update_status("Starting FEMA compliance analysis...")
+            
+            # Import required modules
+            from FEMA_vector_analysis import run_fema_compliance_from_gui
+            from CensusFetcherAPI import CensusFetcherAPI
+            import geopandas as gpd
+            
+            # Validate prerequisites
+            if self.combined_contour is None or not hasattr(self.combined_contour, 'contour_file_path'):
+                raise ValueError("Combined contour not generated")
+            
+            if not self.epz_boundary_path:
+                raise ValueError("EPZ boundary not loaded")
+            
+            print("\n" + "="*70)
+            print("FEMA COMPLIANCE ANALYSIS")
+            print("="*70)
+            
+            # Step 1: Load EPZ boundary to determine bounding box
+            print("\nStep 1: Loading EPZ boundary to determine extent...")
+            epz_bounds = self.epz_boundary_gdf.total_bounds  # (minx, miny, maxx, maxy)
+            
+            # Add buffer for census data (to catch blocks partially in EPZ)
+            buffer_deg = 0.05  # ~5km buffer
+            lower_left = (epz_bounds[0] - buffer_deg, epz_bounds[1] - buffer_deg)
+            upper_right = (epz_bounds[2] + buffer_deg, epz_bounds[3] + buffer_deg)
+            
+            print(f"  EPZ bounds: {epz_bounds}")
+            print(f"  Census query bounds (with buffer): {lower_left} to {upper_right}")
+            
+            # Step 2: Load census data for EPZ area
+            print("\nStep 2: Loading census data for EPZ area...")
+            census_fetcher = CensusFetcherAPI(cache_dir='tiffFiles')
+            
+            # Generate cache filename based on bounds
+            cache_name = f"FEMA_census_{epz_bounds[0]:.4f}_{epz_bounds[1]:.4f}_{epz_bounds[2]:.4f}_{epz_bounds[3]:.4f}.pkl"
+            
+            census_gdf = census_fetcher.fetch_census_geodataframe(
+                lower_left=lower_left,
+                upper_right=upper_right,
+                cache_filename=cache_name
+            )
+            
+            if census_gdf is None or len(census_gdf) == 0:
+                raise ValueError("No census data found for EPZ area")
+            
+            print(f"  ✅ Loaded {len(census_gdf)} census blocks")
+            print(f"  Total population: {census_gdf['population'].sum():,.0f}")
+            
+            # Step 3: Run FEMA analysis
+            result = run_fema_compliance_from_gui(
+                census_gdf=census_gdf,
+                combined_contour_file=self.combined_contour.contour_file_path,
+                epz_boundary_gdf=self.epz_boundary_gdf
+            )
+            
+            # Step 4: Display results on map
+            with open(result.compliant_file_path, 'r') as f:
+                compliant_geojson = f.read()
+            with open(result.noncompliant_file_path, 'r') as f:
+                noncompliant_geojson = f.read()
+            
+            self._call_js_method('displayFEMACompliant', compliant_geojson)
+            self._call_js_method('displayFEMANonCompliant', noncompliant_geojson)
+            
+            # Step 5: Update UI - success
+            compliance_pct = result.compliance_rate * 100
+            status_msg = (
+                f"FEMA Analysis Complete: {compliance_pct:.1f}% compliant\n"
+                f"Total: {result.total_epz_population:,.0f} | "
+                f"Compliant: {result.compliant_population:,.0f} | "
+                f"Non-Compliant: {result.noncompliant_population:,.0f}"
+            )
+            
+            self.fema_status_label.setText(status_msg)
+            self.fema_status_label.setStyleSheet("padding: 10px; color: green;")
+            self.update_status(f"FEMA analysis complete: {compliance_pct:.1f}% compliant")
+            
+            # Show detailed results
+            QMessageBox.information(
+                self,
+                "FEMA Compliance Analysis Complete",
+                f"Analysis Results:\n\n"
+                f"Total EPZ Population: {result.total_epz_population:,.0f}\n\n"
+                f"Compliant: {result.compliant_population:,.0f} ({compliance_pct:.1f}%)\n"
+                f"Non-Compliant: {result.noncompliant_population:,.0f} ({(100-compliance_pct):.1f}%)\n\n"
+                f"Low Density: {result.low_density_stats['compliance_rate']*100:.1f}% compliant\n"
+                f"High Density: {result.high_density_stats['compliance_rate']*100:.1f}% compliant\n\n"
+                f"Files saved:\n• {os.path.basename(result.compliant_file_path)}\n• {os.path.basename(result.noncompliant_file_path)}"
+            )
+            
+        except Exception as e:
+            error_msg = f"FEMA compliance calculation failed:\n{str(e)}"
+            print(f"\n❌ Error: {error_msg}")
+            
+            QMessageBox.critical(self, "Error", error_msg)
+            
+            self.fema_status_label.setText(f"Error: {str(e)}")
+            self.fema_status_label.setStyleSheet("padding: 10px; color: red;")
+            self.update_status("FEMA analysis failed")
+            
+            import traceback
+            traceback.print_exc()  
+
+    def _toggle_epz_visibility(self, state):
+        """Toggles the visibility of the EPZ boundary on the map."""
+        from PyQt6.QtCore import Qt
+        is_visible = (state == Qt.CheckState.Checked.value)
+        self._call_js_method('toggleEPZBoundary', is_visible)
+        status = "shown" if is_visible else "hidden"
+        self.update_status(f"EPZ boundary {status}")
+    
     def _new_case(self):
         """Prompts user to start a new case, clearing all sirens."""
         if not self.siren_data:
@@ -1162,6 +1634,9 @@ class SirenAnalysisApp(QMainWindow):
             "parameters": parameters
         }
         
+        if self.combined_contour is not None:
+            case_data["combined_contours"] = [self.combined_contour.to_dict()]
+
         # Write to file with pretty formatting
         with open(file_path, 'w') as f:
             json.dump(case_data, f, indent=2)
@@ -1221,12 +1696,24 @@ class SirenAnalysisApp(QMainWindow):
         parameters = case_data.get("parameters", {})
         self.grid_spacing_input.setText(str(parameters.get("grid_spacing_m", "100")))
         self.grid_height_input.setText(str(parameters.get("grid_height_m", "1.4")))
-        self.calc_distance_input.setValue(str(parameters.get("calc_distance_m", "5000")))
+        self.calc_distance_input.setValue(float(parameters.get("calc_distance_m", 5000)))
         self.feature_size_input.setText(str(parameters.get("smallest_feature_acres", "7")))
         self.temperature_input.setText(str(parameters.get("temperature_c", "20")))
         self.humidity_input.setText(str(parameters.get("relative_humidity_pct", "50")))
         self.pressure_input.setText(str(parameters.get("atm_pressure_kpa", "101.325")))
         self.C0_input.setText(str(parameters.get("meteorological_factor", "3")))
+        
+        # Restore contour mode
+        contour_mode = parameters.get("contour_mode", "individual")
+        if contour_mode == "combined_max":
+            self.combined_max_action.setChecked(True)
+            self._set_combined_max_mode()
+        elif contour_mode == "combined_sum":
+            self.combined_sum_action.setChecked(True)
+            self._set_combined_sum_mode()
+        else:
+            self.individual_contours_action.setChecked(True)
+            self._set_individual_contours_mode()
 
         # Load sirens
         sirens_list = case_data.get("sirens", [])
@@ -1234,6 +1721,18 @@ class SirenAnalysisApp(QMainWindow):
             # Convert to the format expected by importSirensFromCSV
             json_data = json.dumps(sirens_list)
             self._call_js_method("importSirensFromCSV", json_data)
+
+        # Load combined contour if it exists in the case file
+        combined_contours_data = case_data.get("combined_contours", [])
+        if combined_contours_data:
+            from CombinedContourClass import CombinedContour
+            # Restore the first (and only) combined contour
+            self.combined_contour = CombinedContour.from_dict(combined_contours_data[0])
+            print(f"Restored combined contour: {self.combined_contour.name}")
+        else:
+            self.combined_contour = None
+
+        QTimer.singleShot(500, lambda: self._load_cached_contours_for_case(sirens_list, contour_mode))
 
     def _reset_parameters_to_defaults(self):
 
@@ -1253,3 +1752,69 @@ class SirenAnalysisApp(QMainWindow):
             # Convert the list to JSON and send to JavaScript
             siren_types_json = json.dumps(self.SIREN_TYPES)
             self._call_js_method('setSirenTypes', siren_types_json)
+
+    def _load_cached_contours_for_case(self, sirens_list, contour_mode):
+        """
+        Attempts to load cached contours after opening a case.
+        Uses the contour_file_path stored in the case file.
+        
+        Args:
+            sirens_list: List of siren dictionaries from the case file (includes contour_file_path)
+            contour_mode: The contour mode ('individual', 'combined_max', or 'combined_sum')
+        """
+        if not sirens_list:
+            return
+        
+        # Ensure cached_contours directory exists
+        os.makedirs('cached_contours', exist_ok=True)
+        
+        contours_loaded = 0
+        
+        if contour_mode in ['combined_max', 'combined_sum']:
+            # Check for combined contour
+            combined_path = self.combined_contour.contour_file_path
+            if os.path.exists(combined_path):
+                print(f"Found cached combined contour: {combined_path}")
+                self._load_and_send_contours_to_map(combined_path, None)
+                contours_loaded = 1
+                self.update_status(f"Loaded cached combined contour")
+            else:
+                print(f"No cached combined contour found")
+        else:
+            # Check for individual contours using stored paths
+            for i, siren_dict in enumerate(sirens_list):
+                siren = self.siren_objects[i]  # Get corresponding siren object
+                
+                # Get the stored contour path from the case file
+                stored_path = siren_dict.get('contour_file_path')
+                
+                if stored_path and os.path.exists(stored_path):
+                    print(f"Found cached contour for {siren.name}: {stored_path}")
+                    siren.contour_file_path = stored_path
+                    self._load_and_send_contours_to_map(stored_path, siren)
+                    contours_loaded += 1
+                else:
+                    if stored_path:
+                        print(f"Cached contour not found for {siren.name}: {stored_path}")
+                    else:
+                        print(f"No contour path stored for {siren.name}")
+        
+        if contours_loaded > 0:
+            self.update_status(f"Loaded {contours_loaded} cached contour(s)")
+        else:
+            self.update_status("No cached contours found - run calculation to generate")
+
+    def _update_fema_button_state(self):
+        """Enables or disables the FEMA compliance button based on conditions."""
+        # Check if FEMA button exists (might not be implemented yet)
+        if not hasattr(self, 'fema_calc_button'):
+            return  # FEMA UI not implemented yet, just skip
+        
+        # Button is enabled only if both conditions are met:
+        # 1. EPZ boundary is loaded
+        # 2. Combined contour is displayed
+        should_enable = (
+            hasattr(self, 'epz_boundary_loaded') and self.epz_boundary_loaded and
+            hasattr(self, 'combined_contour_displayed') and self.combined_contour_displayed
+        )
+        self.fema_calc_button.setEnabled(should_enable)            
