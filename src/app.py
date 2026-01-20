@@ -470,6 +470,19 @@ class SirenAnalysisApp(QMainWindow):
         button_container.addStretch()
         fema_layout.addLayout(button_container)
         
+        # Export FEMA Data button (centered and initially disabled)
+        export_button_container = QHBoxLayout()
+        export_button_container.addStretch()
+        
+        self.fema_export_button = QPushButton("Export FEMA Data")
+        self.fema_export_button.setEnabled(False)  # Initially disabled until analysis is run
+        self.fema_export_button.setStyleSheet("padding: 10px;")
+        self.fema_export_button.clicked.connect(self._export_fema_data)
+        export_button_container.addWidget(self.fema_export_button)
+        
+        export_button_container.addStretch()
+        fema_layout.addLayout(export_button_container)
+        
         # Status label for feedback
         self.fema_status_label = QLabel("")
         self.fema_status_label.setWordWrap(True)
@@ -1497,6 +1510,12 @@ class SirenAnalysisApp(QMainWindow):
             self._call_js_method('displayFEMACompliant', compliant_geojson)
             self._call_js_method('displayFEMANonCompliant', noncompliant_geojson)
             
+            # Store the result for export functionality
+            self.fema_result = result
+            
+            # Enable the export button
+            self.fema_export_button.setEnabled(True)
+            
             # Step 5: Update UI - success
             compliance_pct = result.compliance_rate * 100
             status_msg = (
@@ -1543,6 +1562,116 @@ class SirenAnalysisApp(QMainWindow):
         self._call_js_method('toggleEPZBoundary', is_visible)
         status = "shown" if is_visible else "hidden"
         self.update_status(f"EPZ boundary {status}")
+    
+    def _export_fema_data(self):
+        """Exports FEMA compliance data files to a user-specified location."""
+        try:
+            if not hasattr(self, 'fema_result') or self.fema_result is None:
+                QMessageBox.warning(
+                    self,
+                    "No Data to Export",
+                    "Please run FEMA compliance analysis first."
+                )
+                return
+            
+            # Use standard Save File dialog to get both location and base name
+            # User saves a "marker" file, we use its name as the root
+            file_path, _ = QFileDialog.getSaveFileName(
+                self,
+                "Export FEMA Data - Choose location and base name",
+                "FEMA_Compliance_Export.txt",  # Default name with extension
+                "Text Files (*.txt)"
+            )
+            
+            if not file_path:
+                return  # User cancelled
+            
+            # Extract directory and root name from the selected path
+            export_dir = os.path.dirname(file_path)
+            # Remove the .txt extension to get the root name
+            root_name = os.path.splitext(os.path.basename(file_path))[0]
+            
+            # Get the source file paths from the stored result
+            result = self.fema_result
+            
+            # Define the 4 files to copy:
+            # 1. Compliant shapefile (GeoJSON)
+            # 2. Non-compliant shapefile (GeoJSON)
+            # 3. County-level CSV
+            # 4. Block-level CSV
+            
+            files_to_copy = []
+            
+            # Compliant GeoJSON
+            if hasattr(result, 'compliant_file_path') and os.path.exists(result.compliant_file_path):
+                source = result.compliant_file_path
+                dest = os.path.join(export_dir, f"{root_name}_compliant.geojson")
+                files_to_copy.append((source, dest, "Compliant areas"))
+            
+            # Non-compliant GeoJSON
+            if hasattr(result, 'noncompliant_file_path') and os.path.exists(result.noncompliant_file_path):
+                source = result.noncompliant_file_path
+                dest = os.path.join(export_dir, f"{root_name}_noncompliant.geojson")
+                files_to_copy.append((source, dest, "Non-compliant areas"))
+            
+            # County-level metrics CSV
+            if hasattr(result, 'metrics_csv_path') and os.path.exists(result.metrics_csv_path):
+                source = result.metrics_csv_path
+                dest = os.path.join(export_dir, f"{root_name}_county_metrics.csv")
+                files_to_copy.append((source, dest, "County metrics"))
+            
+            # Block-level details CSV - need to construct the path
+            # It should be in the same directory with pattern: *_fema_block_details.csv
+            if hasattr(result, 'compliant_file_path'):
+                source_dir = os.path.dirname(result.compliant_file_path)
+                # Get the base name from compliant file and look for block details
+                base_name = os.path.basename(result.compliant_file_path).replace('_fema_compliant.geojson', '')
+                block_csv_path = os.path.join(source_dir, f"{base_name}_fema_block_details.csv")
+                
+                if os.path.exists(block_csv_path):
+                    dest = os.path.join(export_dir, f"{root_name}_block_details.csv")
+                    files_to_copy.append((block_csv_path, dest, "Block-level details"))
+            
+            # Copy all files
+            import shutil
+            copied_files = []
+            
+            for source, dest, description in files_to_copy:
+                try:
+                    shutil.copy2(source, dest)
+                    copied_files.append(f"✓ {description}: {os.path.basename(dest)}")
+                except Exception as e:
+                    print(f"Error copying {description}: {e}")
+            
+            # Delete the marker .txt file if it was created
+            if os.path.exists(file_path):
+                try:
+                    os.remove(file_path)
+                except:
+                    pass  # Ignore if we can't delete it
+            
+            # Show success message
+            if copied_files:
+                QMessageBox.information(
+                    self,
+                    "Export Successful",
+                    f"Exported {len(copied_files)} files to:\n{export_dir}\n\n" +
+                    "\n".join(copied_files)
+                )
+                self.update_status(f"FEMA data exported to {export_dir}")
+            else:
+                QMessageBox.warning(
+                    self,
+                    "Export Failed",
+                    "No files were found to export."
+                )
+        
+        except Exception as e:
+            error_msg = f"Error exporting FEMA data:\n{str(e)}"
+            print(f"\n❌ {error_msg}")
+            QMessageBox.critical(self, "Export Error", error_msg)
+            import traceback
+            traceback.print_exc()
     
     def _new_case(self):
         """Prompts user to start a new case, clearing all sirens."""
@@ -1817,4 +1946,4 @@ class SirenAnalysisApp(QMainWindow):
             hasattr(self, 'epz_boundary_loaded') and self.epz_boundary_loaded and
             hasattr(self, 'combined_contour_displayed') and self.combined_contour_displayed
         )
-        self.fema_calc_button.setEnabled(should_enable)            
+        self.fema_calc_button.setEnabled(should_enable)

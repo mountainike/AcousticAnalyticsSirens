@@ -1053,19 +1053,20 @@ function displayFEMANonCompliant(geojsonString) {
         const dataLayer = new google.maps.Data();
         dataLayer.addGeoJson(geojsonData);
         
-        // Style non-compliant areas with white stipple pattern
+        // Style non-compliant areas with transparent white fill and solid white border
         dataLayer.setStyle(function(feature) {
             return {
-                fillColor: '#FFFFFF',      // White fill for stipple effect
-                fillOpacity: 0.6,          // 60% opacity for stipple appearance
-                strokeColor: '#FF0000',    // Red boundary
-                strokeWeight: 3,           // Bold line
-                strokeOpacity: 1.0,
-                zIndex: 1000  // Above all other map elements
+                fillColor: '#FFFFFF',      // White fill
+                fillOpacity: 0.3,          // 30% transparent
+                strokeColor: '#FFFFFF',    // White border
+                strokeWeight: 1,           // Thin line
+                strokeOpacity: 1.0,        // Solid border (non-transparent)
+                clickable: false,          // Don't block map clicks
+                zIndex: 1000
             };
         });
         
-        // Add click handler
+        // Add click handler for info windows
         dataLayer.addListener('click', function(event) {
             const properties = {};
             event.feature.forEachProperty((value, key) => {
@@ -1099,6 +1100,10 @@ function displayFEMANonCompliant(geojsonString) {
         dataLayer.setMap(map);
         
         // Store layer info for combined contour
+        if (!window.femaOverlayLayers) {
+            window.femaOverlayLayers = [];
+        }
+        
         femaOverlayLayers.push({
             sirenId: 'combined_noncompliant',
             sirenName: 'Combined (Non-Compliant)',
@@ -1121,6 +1126,12 @@ function displayFEMANonCompliant(geojsonString) {
 }
 
 /**
+ * Helper function to create a stippled polygon
+ * @param {Array} paths - Array of {lat, lng} coordinates
+ * @param {Object} properties - Feature properties from GeoJSON
+ * @param {string} type - 'compliant' or 'noncompliant'
+ */
+/**
  * Toggle EPZ boundary visibility
  * Called from Python when EPZ checkbox is toggled
  */
@@ -1130,27 +1141,16 @@ function toggleEPZBoundary(isVisible) {
         return;
     }
     
-    if (!epzBoundaryLayer || epzBoundaryLayer.length === 0) {
+    if (!window.epzBoundaryPolygon) {
         console.warn("No EPZ boundary loaded to toggle");
         return;
     }
     
+    // Simply show or hide the polygon
     if (isVisible) {
-        map.data.setStyle({
-            fillColor: '#FFA500',
-            fillOpacity: 0.15,
-            strokeColor: '#FF6600',
-            strokeWeight: 3,
-            strokeOpacity: 0.8,
-            zIndex: 1000
-        });
+        window.epzBoundaryPolygon.setMap(map);
     } else {
-        // Hide by setting all opacities and stroke weight to 0
-        map.data.setStyle({
-            fillOpacity: 0,
-            strokeOpacity: 0,
-            strokeWeight: 0
-        });
+        window.epzBoundaryPolygon.setMap(null);
     }
     
     console.log("EPZ boundary visibility set to:", isVisible);
@@ -1168,41 +1168,71 @@ function displayEPZBoundary(geojsonStr) {
     
     try {
         // Remove existing EPZ boundary if present
-        if (epzBoundaryLayer) {
-            map.data.forEach(function(feature) {
-                map.data.remove(feature);
-            });
+        if (window.epzBoundaryPolygon) {
+            window.epzBoundaryPolygon.setMap(null);
+            window.epzBoundaryPolygon = null;
         }
         
         // Parse the GeoJSON
         const geojsonData = JSON.parse(geojsonStr);
         
-        // Add the GeoJSON to the map's data layer
-        epzBoundaryLayer = map.data.addGeoJson(geojsonData);
+        if (!geojsonData.features || geojsonData.features.length === 0) {
+            console.error("No features in EPZ GeoJSON");
+            return;
+        }
         
-        // Style the boundary
-        map.data.setStyle({
-            fillColor: '#FFA500',      // Orange fill
-            fillOpacity: 0.15,          // Semi-transparent
+        // Get the first feature's geometry
+        const geometry = geojsonData.features[0].geometry;
+        
+        // Convert GeoJSON coordinates to Google Maps format
+        let paths = [];
+        
+        if (geometry.type === 'Polygon') {
+            // Single polygon - take the outer ring (first array)
+            paths = geometry.coordinates[0].map(coord => ({
+                lat: coord[1],
+                lng: coord[0]
+            }));
+        } else if (geometry.type === 'MultiPolygon') {
+            // MultiPolygon - take the first polygon's outer ring
+            paths = geometry.coordinates[0][0].map(coord => ({
+                lat: coord[1],
+                lng: coord[0]
+            }));
+        }
+        
+        if (paths.length === 0) {
+            console.error("Could not extract coordinates from EPZ geometry");
+            return;
+        }
+        
+        // Create polygon with non-clickable property
+        window.epzBoundaryPolygon = new google.maps.Polygon({
+            paths: paths,
             strokeColor: '#FF6600',     // Darker orange border
             strokeWeight: 3,            // Thick border
             strokeOpacity: 0.8,
-            zIndex: 1000               // High z-index to render above contours
+            fillColor: '#FFA500',       // Orange fill
+            fillOpacity: 0.15,          // Semi-transparent
+            clickable: false,           // CRITICAL: Don't block mouse events!
+            zIndex: 1000,               // Above contours
+            map: map
         });
         
         // Fit map to show the boundary
         const bounds = new google.maps.LatLngBounds();
-        map.data.forEach(function(feature) {
-            feature.getGeometry().forEachLatLng(function(latlng) {
-                bounds.extend(latlng);
-            });
+        paths.forEach(point => {
+            bounds.extend(point);
         });
         
         if (!bounds.isEmpty()) {
             map.fitBounds(bounds);
         }
         
-        console.log("EPZ boundary displayed successfully");
+        // Store reference for toggling
+        epzBoundaryLayer = window.epzBoundaryPolygon;
+        
+        console.log("EPZ boundary displayed successfully (as Polygon)");
         
     } catch (e) {
         console.error("Error displaying EPZ boundary:", e);
