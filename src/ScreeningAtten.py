@@ -68,6 +68,11 @@ def caclBarrier_noLOS(screening_path_points, lambda_vals):
 
     Dz=[]  #The output array of attenuation
 
+    # Safety check: ensure we have at least 2 distinct points
+    if len(screening_path_points) < 2:
+        print("WARNING: Screening path has fewer than 2 points. Returning no attenuation.")
+        return [0] * len(lambda_vals)
+
     #This will compute the barrier attenuation, but octave band, usign equations 18 -> 22
     d = euclidean(screening_path_points[0], screening_path_points[-1])  # Total path length
     dss = euclidean(screening_path_points[0], screening_path_points[1])  # Distance to first diffracting edge
@@ -77,6 +82,12 @@ def caclBarrier_noLOS(screening_path_points, lambda_vals):
         e += euclidean(screening_path_points[i], screening_path_points[i+1])
 
     z = (dss + dsr + e) - d  #Equation 22 - path length difference
+
+    # Safety check: if z is effectively zero, there's no actual barrier effect
+    # This can happen with numerical precision issues or degenerate geometries
+    if abs(z) < 1e-6:
+        print(f"WARNING: Path length difference z = {z:.2e} is effectively zero. Returning no attenuation.")
+        return [0] * len(lambda_vals)
 
     C2 = 20  #Based on the standard, we are including ground effects so C2 = 20
 
@@ -156,7 +167,7 @@ def pathLength(points_array, wavelength):
         
         if cross_product >= 1e-9: # Point is truly above the P1-PN line
             distance_to_line = perp_distance(P_i)
-            filtered_points.append(P_i)
+
             if distance_to_line >= wavelength:
                 filtered_points.append(P_i)
 
@@ -165,7 +176,7 @@ def pathLength(points_array, wavelength):
     
     # If only the endpoints remain, the path is just the straight line distance
     if len(filtered_points) <= 2:
-        return len_P1_PN
+        return np.array([P1, PN])
     
     # --- 2. Compute the Convex Hull of the FILTERED set ---
     # The new hull will only include points that meet the height requirement.

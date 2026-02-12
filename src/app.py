@@ -1861,7 +1861,7 @@ class SirenAnalysisApp(QMainWindow):
         else:
             self.combined_contour = None
 
-        QTimer.singleShot(500, lambda: self._load_cached_contours_for_case(sirens_list, contour_mode))
+        QTimer.singleShot(5000, lambda: self._load_cached_contours_for_case(sirens_list, contour_mode))
 
     def _reset_parameters_to_defaults(self):
 

@@ -200,6 +200,7 @@ def calculate_grid_point(
     Returns:
         AcousticResult: Tuple of (dBA, dBC)
     """
+
     rec = siren.analysis_points[point_idx]
     rec_hgt = rec[2]
     dp = siren.horizontal_distances[point_idx]
@@ -411,7 +412,7 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
             if cancel_flag and cancel_flag():
                 print("CALCULATION CANCELLED BY USER")
                 raise CalculationCancelledException("User cancelled the calculation")
-            
+
             # Update the counter for the dialog
             siren_counter += 1
             
@@ -497,17 +498,22 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
                                 siren_counter, total_sirens, point_idx, total_points
                             )
 
-                    # Calculate acoustic levels for this grid point
-                    result = calculate_grid_point(
-                        siren=siren,
-                        point_idx=point_idx,
-                        Adiv=Adiv,
-                        Aatm_per_meter=Aatm_per_meter,
-                        src_hgt=src_hgt,
-                        C0=C0
-                    )
-                    siren.acoustic_results.append(result)
 
+                    # Calculate acoustic levels for this grid point
+                    if siren.distances_3d[point_idx] > max_distance_meters:
+                        # Beyond max distance - store None or zero levels
+                        siren.acoustic_results.append((-99.9, -99.9))
+                        continue
+                    else:
+                        result = calculate_grid_point(
+                            siren=siren,
+                            point_idx=point_idx,
+                            Adiv=Adiv,
+                            Aatm_per_meter=Aatm_per_meter,
+                            src_hgt=src_hgt,
+                            C0=C0
+                        )
+                        siren.acoustic_results.append(result)
 
                 # Final progress update for this siren (100% complete)
                 if progress_signals:
@@ -594,7 +600,7 @@ def CalcSirens(siren_list: List[Siren], parameters: dict,
         if progress_signals:
             progress_signals.calculation_complete.emit(False, error_msg)
         
-        return False
+        return (None, None)
 
 def get_study_area_corners(siren_list: List[Siren]):
     """

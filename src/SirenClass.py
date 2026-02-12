@@ -213,20 +213,30 @@ class Siren:
         # Calculate all distances at once
         siren_point = Point(self.lat, self.lng)
         
-        for i, rec_point in enumerate(self.analysis_points):
-            # Horizontal distance using geodesic
-            geo_rec_pt = Point(rec_point[0], rec_point[1])
-            self.horizontal_distances[i] = geodesic(siren_point, geo_rec_pt).meters
-            
-            # Receiver height above mean sea level
-            rec_z_msl = self.receiver_ground_elevations[i] + rec_point[2]
-            
-            # Vertical distance
-            vertical_distance = abs(src_z_msl - rec_z_msl)
-            
-            # 3D distance using Pythagorean theorem
-            self.distances_3d[i] = math.sqrt(self.horizontal_distances[i]**2 + vertical_distance**2)
+        # ===== VECTORIZED DISTANCE CALCULATION =====
+        # Extract receiver coordinates as numpy arrays
+        rec_lats = np.array([pt[0] for pt in self.analysis_points])
+        rec_lons = np.array([pt[1] for pt in self.analysis_points])
+        rec_heights_agl = np.array([pt[2] for pt in self.analysis_points])
         
+        # Haversine formula for great circle distance (vectorized)
+        # This is much faster than calling geodesic() in a loop
+        R = 6371000  # Earth radius in meters
+        
+        lat1_rad = np.radians(self.lat)
+        lat2_rad = np.radians(rec_lats)
+        dlat = np.radians(rec_lats - self.lat)
+        dlon = np.radians(rec_lons - self.lng)
+        
+        a = np.sin(dlat/2)**2 + np.cos(lat1_rad) * np.cos(lat2_rad) * np.sin(dlon/2)**2
+        c = 2 * np.arctan2(np.sqrt(a), np.sqrt(1-a))
+        self.horizontal_distances = R * c
+        
+        # Calculate 3D distances (vectorized)
+        rec_z_msl = self.receiver_ground_elevations + rec_heights_agl
+        vertical_distances = np.abs(src_z_msl - rec_z_msl)
+        self.distances_3d = np.sqrt(self.horizontal_distances**2 + vertical_distances**2)
+                
         
         print(f"Siren {self.name}: Pre-computed distances for {n_receivers} receivers.")
         print(f"  Distance range: {self.horizontal_distances.min():.1f}m - {self.horizontal_distances.max():.1f}m")

@@ -1056,8 +1056,8 @@ function displayFEMANonCompliant(geojsonString) {
         // Style non-compliant areas with transparent white fill and solid white border
         dataLayer.setStyle(function(feature) {
             return {
-                fillColor: '#FFFFFF',      // White fill
-                fillOpacity: 0.3,          // 30% transparent
+                fillColor: '#545353',      // White fill
+                fillOpacity: 0.4,          // 30% transparent
                 strokeColor: '#FFFFFF',    // White border
                 strokeWeight: 1,           // Thin line
                 strokeOpacity: 1.0,        // Solid border (non-transparent)
