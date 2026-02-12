@@ -1,0 +1,128 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+*.pyo
+*.pyd
+
+# Virtual environments
+venv/
+ENV/
+env/
+.venv
+
+# PyCharm / IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# ===================================
+# Project-specific: Acoustic Analysis
+# ===================================
+
+# Output directories - generated data
+FemaOut/
+GIS_out/
+RasterTest/
+sensitivity_study_results/
+sensitivity_study_usgs/
+sensitivity_study_usgs_asheville/
+test_census_api/
+
+# Cached computation results
+cached_contours/
+_pycache_/
+
+# Saved files and temporary data
+Saved files/
+tifffiles/
+
+# GeoTIFF and raster files (usually large)
+*.tif
+*.tiff
+*.geotiff
+
+# Shapefiles (if generated)
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+
+# GeoJSON output files (can be regenerated)
+# Uncomment if these are outputs, not inputs:
+# *.geojson
+
+# CSV output files (if generated, not source data)
+# Uncomment if these should be excluded:
+# *_output.csv
+# *_results.csv
+
+# Log files
+*.log
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Compressed files
+*.zip
+*.tar.gz
+*.rar
+
+# Google Earth Engine authentication
+.config/earthengine/
+
+# API keys and secrets (CRITICAL - never commit these!)
+.env
+.env.local
+secrets.json
+config_private.py
+*_secret.*
+*_private.*
+
+# Test outputs
+test_output/
+temp/
+tmp/
+
+# Large data files
+*.hdf5
+*.h5
+*.nc
+*.grib
+*.grib2
