@@ -160,34 +160,3 @@ def validate_grid_parameters(
         )
     
     return True, ""
-
-
-if __name__ == "__main__":
-    # Example usage for testing
-    print("RectangularGrid.py - Testing rectangular grid generation\n")
-    
-    # Example: Small area in Asheville, NC
-    lower_left = (-82.56, 35.58)  # (lon, lat) - SW corner
-    upper_right = (-82.54, 35.60)  # (lon, lat) - NE corner
-    grid_spacing = 100.0  # meters
-    analysis_height = 1.4  # meters AGL
-    
-    # Validate first
-    is_valid, error_msg = validate_grid_parameters(lower_left, upper_right, grid_spacing)
-    if not is_valid:
-        print(f"ERROR: {error_msg}")
-    else:
-        # Create the grid
-        points = create_rectangular_grid(lower_left, upper_right, grid_spacing, analysis_height)
-        
-        # Show first few points
-        print("First 5 grid points:")
-        for i, (lat, lon, z) in enumerate(points[:5]):
-            print(f"  {i+1}. ({lat:.6f}°, {lon:.6f}°, {z}m AGL)")
-        
-        print(f"\n... {len(points)-10} more points ...\n")
-        
-        # Show last few points
-        print("Last 5 grid points:")
-        for i, (lat, lon, z) in enumerate(points[-5:], start=len(points)-4):
-            print(f"  {i}. ({lat:.6f}°, {lon:.6f}°, {z}m AGL)")

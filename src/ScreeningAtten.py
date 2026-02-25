@@ -73,7 +73,7 @@ def caclBarrier_noLOS(screening_path_points, lambda_vals):
         print("WARNING: Screening path has fewer than 2 points. Returning no attenuation.")
         return [0] * len(lambda_vals)
 
-    #This will compute the barrier attenuation, but octave band, usign equations 18 -> 22
+    #This will compute the barrier attenuation, by octave band, using equations 18 -> 22
     d = euclidean(screening_path_points[0], screening_path_points[-1])  # Total path length
     dss = euclidean(screening_path_points[0], screening_path_points[1])  # Distance to first diffracting edge
     dsr = euclidean(screening_path_points[-1], screening_path_points[-2]) # Distance to last diffracting edge
