@@ -64,6 +64,12 @@ class PropagationPaths:
         self.n_samples = n_samples
         self.n_paths = len(receivers)
         
+        # Get active frequency band information from source
+        # This enables optimization by skipping calculations for inactive bands
+        self.active_band_indices = source.active_band_indices
+        self.active_frequencies = source.active_frequencies
+        self.n_active_bands = source.n_active_bands
+
         # Geometric data (populated by precompute_geometry)
         self.horizontal_distances = None  # (n_receivers,)
         self.distances_3d = None          # (n_receivers,)
@@ -102,6 +108,7 @@ class PropagationPaths:
         print(f"  Source: {self.source.name}")
         print(f"  Receivers: {self.n_paths:,} points")
         print(f"  Samples per path: {self.n_samples}")
+        print(f"  Active frequency bands: {self.n_active_bands} of 22")
         
         self.precompute_geometry()
         self.precompute_line_samples()

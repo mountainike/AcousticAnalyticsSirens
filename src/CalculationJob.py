@@ -25,68 +25,7 @@ from ReceiverGrid import polar_grid, rectangular_grid
 from PropagationPaths import PropagationPaths
 from UniversalAttenuation import calculate_universal_attenuations
 import ISO9613
-
-
-# =============================================================================
-# FREQUENCY WEIGHTING CONSTANTS
-# =============================================================================
-
-# Standard third-octave center frequencies (63 Hz to 8 kHz) - FIXED
-STANDARD_FREQUENCIES = np.array([
-    63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
-    1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000
-])
-
-# Pre-computed A-weighting factors (IEC 61672) - matches STANDARD_FREQUENCIES order
-A_WEIGHTS = np.array([
-    -26.22, -22.4, -19.14, -16.19, -13.24, -10.85, -8.67, -6.64, 
-    -4.77, -3.25, -1.91, -0.79, 0, 0.58, 0.99, 1.2, 1.27, 1.2, 
-    0.96, 0.55, -0.12, -1.15
-])
-
-# Pre-computed C-weighting factors (IEC 61672) - matches STANDARD_FREQUENCIES order
-C_WEIGHTS = np.array([
-    -0.82, -0.5, -0.3, -0.17, -0.08, -0.03, 0, 0.02, 0.03, 0.03, 
-    0.03, 0.02, 0, -0.03, -0.09, -0.17, -0.3, -0.5, -0.83, -1.29, 
-    -1.99, -3.05
-])
-
-
-def _aweight(levels: np.ndarray) -> float:
-    """
-    Calculate A-weighted level from third-octave band levels.
-    
-    Fully vectorized calculation using pre-computed weighting array.
-    Handles -999 dB values (silent bands) naturally.
-    
-    Args:
-        levels: Array of 22 sound pressure levels in dB
-    
-    Returns:
-        Overall A-weighted level in dB
-    """
-    weighted_levels = levels + A_WEIGHTS
-    sum_energy = np.sum(10**(weighted_levels / 10))
-    return 10 * np.log10(sum_energy)
-
-
-def _cweight(levels: np.ndarray) -> float:
-    """
-    Calculate C-weighted level from third-octave band levels.
-    
-    Fully vectorized calculation using pre-computed weighting array.
-    Handles -999 dB values (silent bands) naturally.
-    
-    Args:
-        levels: Array of 22 sound pressure levels in dB
-    
-    Returns:
-        Overall C-weighted level in dB
-    """
-    weighted_levels = levels + C_WEIGHTS
-    sum_energy = np.sum(10**(weighted_levels / 10))
-    return 10 * np.log10(sum_energy)
-
+from Weightings import STANDARD_FREQUENCIES, calculate_dBA, calculate_dBC
 
 class CalculationJob:
     """
@@ -123,10 +62,7 @@ class CalculationJob:
         self.study_area = study_area
         self.siren_list = siren_list
         self.parameters = parameters
-        
-        # Validate that all sirens have the same frequency grid
-        self._validate_siren_frequencies()
-        
+
         # Store universal frequency grid (all sirens have the same)
         self.frequencies = self.siren_list[0].source_levels[0, :]
         
@@ -439,91 +375,12 @@ class CalculationJob:
             receiver.frequencies = self.frequencies
             
             # Calculate weighted levels (internal functions, fully vectorized)
-            receiver.dBC = _cweight(receiver.spectrum)
-            receiver.dBA = _aweight(receiver.spectrum)
+            receiver.dBC = calculate_dBC(receiver.spectrum)
+            receiver.dBA = calculate_dBA(receiver.spectrum)
     
     # =========================================================================
     # HELPER METHODS
     # =========================================================================
-    
-    def _validate_siren_frequencies(self):
-        """
-        Ensure all sirens have matching frequency arrays.
-        
-        All sirens must use the standard third-octave frequency grid.
-        If a siren doesn't produce sound at a certain frequency, that band
-        should be set to -999 dB in the source data.
-        
-        Raises:
-            ValueError: If frequency arrays don't match standard
-        """
-        if len(self.siren_list) < 2:
-            # Single siren - just validate against standard
-            siren_freqs = self.siren_list[0].source_levels[0, :]
-            
-            if len(siren_freqs) != len(STANDARD_FREQUENCIES):
-                raise ValueError(
-                    f"Siren frequency array length mismatch:\n"
-                    f"  {self.siren_list[0].name}: {len(siren_freqs)} bands\n"
-                    f"  Expected: {len(STANDARD_FREQUENCIES)} bands\n"
-                    f"All sirens must use standard third-octave frequencies:\n"
-                    f"  {STANDARD_FREQUENCIES}"
-                )
-            
-            if not np.allclose(siren_freqs, STANDARD_FREQUENCIES, rtol=1e-5):
-                raise ValueError(
-                    f"Frequency mismatch:\n"
-                    f"  {self.siren_list[0].name}: {siren_freqs} Hz\n"
-                    f"  Expected: {STANDARD_FREQUENCIES} Hz\n"
-                    f"All sirens must use standard third-octave frequencies."
-                )
-            
-            print(f"✓ Frequency validation passed")
-            print(f"  Siren uses standard grid: {STANDARD_FREQUENCIES} Hz")
-            return
-        
-        # Multiple sirens - validate all match
-        reference_freqs = self.siren_list[0].source_levels[0, :]
-        reference_name = self.siren_list[0].name
-        
-        # First siren must match standard
-        if len(reference_freqs) != len(STANDARD_FREQUENCIES):
-            raise ValueError(
-                f"Frequency array length mismatch:\n"
-                f"  {reference_name}: {len(reference_freqs)} bands\n"
-                f"  Expected: {len(STANDARD_FREQUENCIES)} bands\n"
-                f"All sirens must use standard third-octave frequencies."
-            )
-        
-        if not np.allclose(reference_freqs, STANDARD_FREQUENCIES, rtol=1e-5):
-            raise ValueError(
-                f"Frequency mismatch:\n"
-                f"  {reference_name}: {reference_freqs} Hz\n"
-                f"  Expected: {STANDARD_FREQUENCIES} Hz"
-            )
-        
-        # All other sirens must match first siren
-        for siren in self.siren_list[1:]:
-            siren_freqs = siren.source_levels[0, :]
-            
-            if len(reference_freqs) != len(siren_freqs):
-                raise ValueError(
-                    f"Frequency array length mismatch:\n"
-                    f"  {reference_name}: {len(reference_freqs)} bands\n"
-                    f"  {siren.name}: {len(siren_freqs)} bands\n"
-                    f"All sirens must have the same frequency grid."
-                )
-            
-            if not np.allclose(reference_freqs, siren_freqs, rtol=1e-5):
-                raise ValueError(
-                    f"Frequency mismatch:\n"
-                    f"  {reference_name}: {reference_freqs} Hz\n"
-                    f"  {siren.name}: {siren_freqs} Hz\n"
-                    f"All sirens must have identical frequency arrays."
-                )
-        
-        print(f"✓ Frequency validation passed")
-        print(f"  All {len(self.siren_list)} sirens use standard grid: {reference_freqs} Hz")
     
     def _create_validation_receiver(self, siren) -> Receiver:
         """
@@ -569,15 +426,3 @@ class CalculationJob:
             name=f"{siren.name} Validation",
             id=f"validation_{siren.id}"
         )
-
-
-# =============================================================================
-# TESTING CODE
-# =============================================================================
-
-if __name__ == "__main__":
-    print("CalculationJob module loaded successfully!")
-    print("\nThis module orchestrates acoustic calculations.")
-    print("\nExample usage:")
-    print("  job = CalculationJob(study_area, siren_list, parameters)")
-    print("  all_receivers = job.execute(user_locations)")

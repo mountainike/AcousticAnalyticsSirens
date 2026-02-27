@@ -1,339 +1,241 @@
+"""
+ContourLogic.py
+
+Contour generation from Receiver objects.
+
+Generates filled acoustic contours using scipy interpolation and skimage contouring.
+Outputs GeoJSON files with polygon areas stored in properties.
+
+Author: Bruce (refactored with Claude assistance)
+Date: February 2026
+"""
+
 import numpy as np
 from scipy.interpolate import griddata
 from skimage import measure
-from shapely.geometry import mapping, LineString, Polygon
-from shapely.ops import transform
-import geopandas as gpd
-from typing import List, Tuple
+from shapely.geometry import Polygon, MultiPolygon, mapping
+from shapely.ops import transform, unary_union
 import pyproj
-from pyproj import CRS
+from pyproj import Transformer, CRS
 import fiona
-from typing import List, Dict, Any, Tuple
-from SirenClass import Siren 
-from shapely.ops import transform
+from typing import List, Tuple, Dict, Any
+from datetime import datetime
 
-def generate_siren_contours(
-    acoustic_source,
-    contour_band: str = 'dBC',
-    parameters: Dict[str, Any] = None,
+from Receiver import Receiver
+
+
+def generate_contour_from_receivers(
+    receivers: List[Receiver],
+    output_path: str,
+    contour_levels: List[float],
+    metric: str = 'dBC',
     resolution_m: float = 20.0,
-    buffer_m: float = 100.0,
-    levels: List[float] = None,
-    fema_threshold: float = 0.5
+    buffer_m: float = 100.0
 ) -> List[Dict[str, Any]]:
     """
-    Orchestrates the entire process: extracts data from a Siren or CombinedContour object, 
-    interpolates acoustic results OR FEMA compliance onto a grid, and generates 
-    GeoJSON/Shapefile contours.
+    Generate acoustic contours from a list of Receiver objects.
     
-    For FEMA mode: Generates BOTH compliant and non-compliant contours.
-
+    Interpolates receiver data onto a regular UTM grid, generates filled
+    contour polygons, and writes to GeoJSON file.
+    
     Args:
-        siren (Siren): The fully populated Siren object (must have analysis_points 
-                       and acoustic_results OR FEMA_compliance).
-        contour_band (str): The data type to contour:
-                           - 'dBA' or 'dBC' for acoustic contours
-                           - 'fema' for FEMA compliance contours
-        resolution_m (float): Spacing between grid points for interpolation (e.g., 20.0 m).
-        buffer_m (float): Extra padding around the data extent in meters.
-        levels (List[float]): The contour levels. For acoustics, defaults to range(40, 139, 5).
-                             For FEMA, defaults to [fema_threshold].
-        fema_threshold (float): Threshold value for FEMA contours (default 0.5).
-                               Higher values = more conservative (tighter around known values).
-
+        receivers: List of Receiver objects with calculated results
+        output_path: Full path for output GeoJSON file (e.g., "contours/siren1_dbc.geojson")
+        contour_levels: dB levels to contour (e.g., [60, 70, 80, 90])
+        metric: 'dBC' or 'dBA' - which result to contour
+        resolution_m: Grid spacing for interpolation (default 20m)
+        buffer_m: Extra padding around data extent (default 100m)
+    
     Returns:
-        List[Dict[str, Any]]: List of GeoJSON-compatible feature dictionaries.
-                             For FEMA mode, includes both compliant and non-compliant features.
+        List of GeoJSON-compatible feature dictionaries with geometry and properties
+    
+    Example:
+        >>> grid_receivers = [r for r in all_receivers if r.name is None]
+        >>> features = generate_contour_from_receivers(
+        ...     receivers=grid_receivers,
+        ...     output_path="contours/siren1_dbc.geojson",
+        ...     contour_levels=[60, 70, 80, 90],
+        ...     metric='dBC'
+        ... )
+        >>> print(f"Generated {len(features)} contour polygons")
     """
     
-    # Extract parameters from dict
-    if parameters is None:
-        parameters = {}
+    print(f"\n{'='*70}")
+    print(f"GENERATING CONTOURS")
+    print(f"{'='*70}")
+    print(f"  Receivers: {len(receivers):,}")
+    print(f"  Metric: {metric}")
+    print(f"  Levels: {contour_levels}")
+    print(f"  Output: {output_path}")
     
-    grid_spacing_m = parameters.get('grid_spacing_m')
-    grid_height_m = parameters.get('grid_height_m')
-    calc_distance_m = parameters.get('calc_distance_m')
-    temperature_c = parameters.get('temperature_c')
-    relative_humidity_pct = parameters.get('relative_humidity_pct')
-    atm_pressure_kpa = parameters.get('atm_pressure_kpa')
-    meteorological_factor = parameters.get('meteorological_factor')
-    smallest_feature_acres = parameters.get('smallest_feature_acres')
+    # 1. Extract data from receivers
+    lats = np.array([r.lat for r in receivers])
+    lons = np.array([r.lon for r in receivers])
     
-    # 1. --- Determine what data to extract ---
-    if contour_band.lower() == 'fema':
-        # FEMA compliance mode
-        if not hasattr(acoustic_source, 'FEMA_compliance') or acoustic_source.FEMA_compliance is None:
-            raise ValueError(
-                f"Siren '{acoustic_source.name}' does not have FEMA compliance calculated. "
-                "Run calculate_FEMA_compliance() first."
-            )
-        
-        z_values = acoustic_source.FEMA_compliance.astype(float)
-        
-        # Default levels for FEMA: single threshold
-        if levels is None:
-            levels = [fema_threshold]
-        
-        print(f"\nGenerating FEMA compliance contours for Siren: {acoustic_source.name}")
-        print(f"  Threshold: {fema_threshold}")
-        print(f"  Will generate both compliant and non-compliant contours")
-        
+    if metric.upper() == 'DBC':
+        z_values = np.array([r.dBC if r.dBC is not None else -999 for r in receivers])
+    elif metric.upper() == 'DBA':
+        z_values = np.array([r.dBA if r.dBA is not None else -999 for r in receivers])
     else:
-        # Acoustic mode (existing logic)
-        if acoustic_source.analysis_points is None or acoustic_source.acoustic_results is None:
-            raise ValueError(
-                "Siren object must have analysis_points and acoustic_results "
-                "populated before contouring."
-            )
-        
-        if len(acoustic_source.analysis_points) != len(acoustic_source.acoustic_results):
-            raise ValueError("The number of analysis points and acoustic results must match.")
-        
-        # Determine which acoustic result to contour (dBA=0, dBC=1)
-        z_index = 0 if contour_band.upper() == 'DBA' else 1
-        z_values = np.array([r[z_index] for r in acoustic_source.acoustic_results])
-        
-        # Default levels for acoustics
-        if levels is None:
-            levels = list(range(40, 139, 5))
-        
-        print(f"\nStarting contour generation for Siren: {acoustic_source.name} ({contour_band}).")
+        raise ValueError(f"Invalid metric '{metric}'. Must be 'dBC' or 'dBA'.")
     
-    # 2. --- Prepare Data Arrays ---
+    # Check for valid data
+    valid_count = np.sum(z_values > -500)
+    if valid_count == 0:
+        raise ValueError("No valid receiver data found (all values are -999 or None)")
     
-    # Siren.analysis_points is (Lat, Lon, Z_AGL). Extraction ensures (Lon, Lat) order for pyproj.
-    lon_points = np.array([p[1] for p in acoustic_source.analysis_points])  # Extract Longitude
-    lat_points = np.array([p[0] for p in acoustic_source.analysis_points])  # Extract Latitude
+    print(f"  Valid data points: {valid_count:,}")
     
-    # 3. --- Interpolate to UTM Grid ---
-    
-    utm_grid_x, utm_grid_y, interpolated_z, utm_crs = interpolate_to_utm_grid(
-        lon_points=lon_points, 
-        lat_points=lat_points, 
-        z_values=z_values, 
+    # 2. Interpolate onto UTM grid
+    utm_grid_x, utm_grid_y, interpolated_z, utm_crs = _interpolate_to_utm_grid(
+        lon_points=lons,
+        lat_points=lats,
+        z_values=z_values,
         resolution_m=resolution_m,
         buffer_m=buffer_m
     )
     
-    # Ensure CRS is passed as a string representation (e.g., 'EPSG:32617')
-    crs_string = utm_crs.to_string()
+    # 3. Generate contour polygons
+    features = _generate_contour_polygons(
+        grid_x=utm_grid_x,
+        grid_y=utm_grid_y,
+        grid_z=interpolated_z,
+        levels=contour_levels,
+        utm_crs=utm_crs
+    )
     
-    all_features = []
+    # 4. Write to GeoJSON
+    _write_geojson(features, output_path)
     
-    # 4. --- Generate and Write Contours ---
+    print(f"  Generated {len(features)} contour polygons")
+    print(f"{'='*70}\n")
     
-    if contour_band.lower() == 'fema':
-        # Generate NON-COMPLIANT contours (areas where compliance = 0)
-        # Invert values but preserve -999 edge markers to avoid false positives
-        inverted_grid = np.where(
-            interpolated_z == -999.0,  # Where we have no data
-            -999.0,                     # Keep as -999 (will be excluded from contours)
-            1.0 - interpolated_z        # Otherwise invert: 0->1, 1->0
-        )
-        
-        output_base_name = f"{acoustic_source.generate_unique_filename(parameters)}_fema_noncompliant"
-        
-        features_noncompliant = output_contours_to_gis_v3_10(
-            grid_x=utm_grid_x, 
-            grid_y=utm_grid_y, 
-            grid_z=inverted_grid,  # Inverted with edge preservation
-            levels=levels,
-            input_crs=crs_string, 
-            output_base_name=output_base_name,
-            min_area_sq_meters=0.0
-        )
-        
-        # Tag features as non-compliant
-        for feat in features_noncompliant:
-            feat['properties']['FEMA_TYPE'] = 'NON_COMPLIANT'
-        
-        all_features.extend(features_noncompliant)
-        
-        # Generate COMPLIANT contours (areas where compliance = 1)
-        output_base_name = f"{acoustic_source.generate_unique_filename(parameters)}_fema_compliant"
-        
-        features_compliant = output_contours_to_gis_v3_10(
-            grid_x=utm_grid_x, 
-            grid_y=utm_grid_y, 
-            grid_z=interpolated_z,  # Not inverted: 1=compliant, 0=non-compliant
-            levels=levels,
-            input_crs=crs_string, 
-            output_base_name=output_base_name,
-            min_area_sq_meters=0.0
-        )
-        
-        # Tag features as compliant
-        for feat in features_compliant:
-            feat['properties']['FEMA_TYPE'] = 'COMPLIANT'
-        
-        all_features.extend(features_compliant)
-        
-        print(f"Generated {len(features_noncompliant)} non-compliant + "
-              f"{len(features_compliant)} compliant features")
-        
-    else:
-        # Acoustic mode - single contour generation
-        output_base_name = f"{acoustic_source.generate_unique_filename(parameters)}_{contour_band.lower()}"
-        
-        all_features = output_contours_to_gis_v3_10(
-            grid_x=utm_grid_x, 
-            grid_y=utm_grid_y, 
-            grid_z=interpolated_z, 
-            levels=levels,
-            input_crs=crs_string, 
-            output_base_name=output_base_name,
-            min_area_sq_meters=0.0
-        )
-    
-    print(f"Contour generation complete for {acoustic_source.name}.")
-    return all_features
+    return features
 
-def interpolate_to_utm_grid(
-    lon_points: np.ndarray, 
-    lat_points: np.ndarray, 
-    z_values: np.ndarray, 
-    resolution_m: float = 100.0,
-    buffer_m: float = 50.0 # New input: added buffer around the data extent
+
+def _interpolate_to_utm_grid(
+    lon_points: np.ndarray,
+    lat_points: np.ndarray,
+    z_values: np.ndarray,
+    resolution_m: float = 20.0,
+    buffer_m: float = 100.0
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, CRS]:
     """
-    Interpolates scattered (lon, lat, z) data onto a regular UTM grid that 
-    dynamically encompasses all input points.
-
+    Interpolate scattered (lon, lat, z) data onto a regular UTM grid.
+    
+    Dynamically determines the appropriate UTM zone and creates a grid
+    that encompasses all input points with specified buffer.
+    
     Args:
-        lon_points (np.ndarray): 1D array of input Longitudes (WGS84).
-        lat_points (np.ndarray): 1D array of input Latitudes (WGS84).
-        z_values (np.ndarray): 1D array of Z values corresponding to (lon, lat).
-        resolution_m (float): Spacing between grid points in meters (e.g., 100.0 m).
-        buffer_m (float): Extra padding (in meters) to add around the data extent.
-
+        lon_points: Array of longitudes (WGS84)
+        lat_points: Array of latitudes (WGS84)
+        z_values: Array of values to interpolate
+        resolution_m: Grid spacing in meters
+        buffer_m: Buffer around data extent in meters
+    
     Returns:
-        Tuple[np.ndarray, np.ndarray, np.ndarray, CRS]: 2D UTM Easting grid (X), 
-        2D UTM Northing grid (Y), 2D interpolated Z grid, and the resulting CRS object.
+        (utm_grid_x, utm_grid_y, interpolated_z, utm_crs)
+        - utm_grid_x: 2D array of UTM easting coordinates
+        - utm_grid_y: 2D array of UTM northing coordinates
+        - interpolated_z: 2D array of interpolated values
+        - utm_crs: UTM coordinate reference system
     """
     
-    # 1. --- Transform Input Points to UTM ---
+    # 1. Determine UTM zone from data centroid
+    lon_center = np.mean(lon_points)
+    lat_center = np.mean(lat_points)
     
-    # Determine the UTM Zone based on the mean of the input points
-    center_lon = np.mean(lon_points)
-    center_lat = np.mean(lat_points)
-
-    # Create the correct UTM CRS    
-    utm_zone = int((center_lon + 180) / 6) + 1
-    epsg_code = 32600 + utm_zone
-    utm_crs = CRS.from_epsg(epsg_code)
+    # Calculate UTM zone number
+    utm_zone = int((lon_center + 180) / 6) + 1
+    hemisphere = 'north' if lat_center >= 0 else 'south'
     
-    utm_epsg = utm_crs.to_string()
+    # Create UTM CRS
+    utm_crs = CRS.from_dict({
+        'proj': 'utm',
+        'zone': utm_zone,
+        'south': hemisphere == 'south',
+        'ellps': 'WGS84',
+        'units': 'm'
+    })
     
-    transformer = pyproj.Transformer.from_crs("epsg:4326", utm_epsg, always_xy=True).transform
+    print(f"\n  UTM Transformation:")
+    print(f"    Zone: {utm_zone}{hemisphere[0].upper()}")
+    print(f"    CRS: {utm_crs.to_string()}")
     
-    # Perform the transformation on the scattered input points
-    utm_easting_points, utm_northing_points = transformer(lon_points, lat_points)
+    # 2. Transform input points to UTM
+    transformer = Transformer.from_crs("EPSG:4326", utm_crs, always_xy=True)
+    utm_easting_points, utm_northing_points = transformer.transform(lon_points, lat_points)
     
-    print(f"Transforming {len(lon_points)} points to UTM using: {utm_epsg}")
+    # 3. Create regular grid in UTM coordinates
+    x_min, x_max = utm_easting_points.min() - buffer_m, utm_easting_points.max() + buffer_m
+    y_min, y_max = utm_northing_points.min() - buffer_m, utm_northing_points.max() + buffer_m
     
-    # 2. --- Define the Regular UTM Grid Dynamically ---
+    x_range = np.arange(x_min, x_max + resolution_m, resolution_m)
+    y_range = np.arange(y_min, y_max + resolution_m, resolution_m)
     
-    # a. Calculate bounds and apply buffer
-    min_x = np.array(utm_easting_points).min() - buffer_m
-    max_x = np.array(utm_easting_points).max() + buffer_m
-    min_y = np.array(utm_northing_points).min() - buffer_m
-    max_y = np.array(utm_northing_points).max() + buffer_m
-    
-    # b. Create the 1D ranges for the grid axes
-    # The stop value is max_x (or max_y) + resolution_m to ensure the max coordinate is covered
-    x_range = np.arange(min_x, max_x, resolution_m)
-    y_range = np.arange(min_y, max_y, resolution_m)
-    
-    # c. Create the 2D meshgrid for interpolation targets
     utm_grid_x, utm_grid_y = np.meshgrid(x_range, y_range)
     
-    # 3. --- Interpolate Z Values onto the UTM Grid ---
+    print(f"  Grid Dimensions:")
+    print(f"    X range: {x_min:.0f} to {x_max:.0f} m ({len(x_range)} points)")
+    print(f"    Y range: {y_min:.0f} to {y_max:.0f} m ({len(y_range)} points)")
+    print(f"    Grid shape: {utm_grid_x.shape}")
+    print(f"    Resolution: {resolution_m:.1f} m")
     
-    # Input points for interpolation: [(x1, y1), (x2, y2), ...]
+    # 4. Interpolate z values onto the grid
     input_points = np.vstack((utm_easting_points, utm_northing_points)).T
-
     target_points_flat = np.vstack([utm_grid_x.ravel(), utm_grid_y.ravel()]).T
-
-    grid_shape = utm_grid_x.shape
-
-    # Use SciPy's griddata for interpolation
+    
     interpolated_z_flat = griddata(
-        input_points, 
-        z_values, 
-        target_points_flat, 
+        input_points,
+        z_values,
+        target_points_flat,
         method='linear'
     )
     
-    interpolated_z = interpolated_z_flat.reshape(grid_shape)
-
-    # Add -999 to all of the edge values that come back NaN
-    interpolated_z = np.nan_to_num(
-        interpolated_z, 
-        nan=-999.0, 
-        posinf=None, 
-        neginf=None
-)
-    print(f"Interpolated onto a grid with resolution {resolution_m:.1f}m and shape: {interpolated_z.shape}")
+    interpolated_z = interpolated_z_flat.reshape(utm_grid_x.shape)
+    
+    # Set edge NaN values to -999 (outside interpolation domain)
+    interpolated_z = np.nan_to_num(interpolated_z, nan=-999.0)
+    
+    print(f"  Interpolation complete")
     
     return utm_grid_x, utm_grid_y, interpolated_z, utm_crs
 
-# --- 1. Helper Function: Geodesic Area Calculation (Accurate for Lat/Lon) ---
 
-def _calculate_area_m2(polygon_wgs84: Polygon) -> float:
-    """
-    Calculates the area of a shapely Polygon in square meters (m^2) 
-    using a local Albers Equal Area projection.
-    """
-    if polygon_wgs84.is_empty:
-        return 0.0
-    try:
-        centroid = polygon_wgs84.centroid
-    except Exception:
-        return 0.0
-
-    lon_c, lat_c = centroid.x, centroid.y
-
-    # Define a local Albers Equal Area projection
-    albers_aea = pyproj.Proj(
-        proj='aea', lat_1=lat_c - 1, lat_2=lat_c + 1, lat_0=lat_c, 
-        lon_0=lon_c, x_0=0, y_0=0, ellps='WGS84', units='m'
-    )
-    transformer = pyproj.Transformer.from_proj(
-        pyproj.Proj('epsg:4326'), albers_aea, always_xy=True
-    ).transform
-    
-    try:
-        polygon_albers = transform(transformer, polygon_wgs84)
-    except Exception:
-        return 0.0
-
-    return polygon_albers.area
-
-# --- 2. Main Extraction and File Output Function (UTM-Compliant) ---
-
-def output_contours_to_gis_v3_10(
-    grid_x: np.ndarray, 
-    grid_y: np.ndarray, 
-    grid_z: np.ndarray, 
+def _generate_contour_polygons(
+    grid_x: np.ndarray,
+    grid_y: np.ndarray,
+    grid_z: np.ndarray,
     levels: List[float],
-    input_crs: str, 
-    output_base_name: str = 'contours_utm',
-    min_area_sq_meters: float = 0.0
+    utm_crs: CRS
 ) -> List[Dict[str, Any]]:
+    """
+    Generate filled contour polygons from interpolated grid.
     
-    from skimage import measure
-    from pyproj import Transformer
-    from shapely.ops import unary_union
-    from shapely.geometry import Polygon, MultiPolygon
+    Creates polygons for each contour level, properly handles holes,
+    and transforms to WGS84 coordinates.
+    
+    Args:
+        grid_x: 2D array of UTM x-coordinates
+        grid_y: 2D array of UTM y-coordinates
+        grid_z: 2D array of interpolated values
+        levels: Contour levels to generate
+        utm_crs: UTM coordinate reference system
+    
+    Returns:
+        List of feature dictionaries with geometry and properties
+    """
     
     features = []
-    transformer = Transformer.from_crs(input_crs, "EPSG:4326", always_xy=True)
+    transformer = Transformer.from_crs(utm_crs, "EPSG:4326", always_xy=True)
     
     # Get grid resolution for coordinate conversion
     dx = grid_x[0, 1] - grid_x[0, 0]
     dy = grid_y[1, 0] - grid_y[0, 0]
     origin_x = grid_x[0, 0]
     origin_y = grid_y[0, 0]
+    
+    print(f"\n  Generating contours for {len(levels)} levels...")
     
     # 1. Generate polygons for each level
     polygons_by_level = {}  # {level: [list of shapely polygons in UTM]}
@@ -345,7 +247,7 @@ def output_contours_to_gis_v3_10(
         # Find contours at this level
         contours = measure.find_contours(mask, 0.5)
         
-        # Convert contours to UTM coordinates and separate exteriors from holes
+        # Convert contours to UTM coordinates
         utm_polygons = []
         for contour in contours:
             # Convert from array indices to UTM coordinates
@@ -357,27 +259,24 @@ def output_contours_to_gis_v3_10(
             
             if len(utm_coords) >= 3:
                 try:
-                    poly = Polygon(utm_coords).buffer(0)  # buffer(0) auto-repairs topology issues
+                    poly = Polygon(utm_coords).buffer(0)  # buffer(0) repairs topology
                     if poly.is_valid and not poly.is_empty:
                         utm_polygons.append(poly)
                 except Exception:
                     continue
         
-        # Now determine which polygons are holes based on containment
-        # Exteriors are polygons not contained by any other polygon at this level
-        # Holes are polygons contained by exactly one other polygon
+        # Determine exteriors and holes based on containment
         exteriors_with_holes = []
         used_indices = set()
         
         for i, poly_i in enumerate(utm_polygons):
             if i in used_indices:
                 continue
-                
-            # Check if this polygon contains any others (making it an exterior)
+            
+            # Check if this polygon contains any others (making them holes)
             holes = []
             for j, poly_j in enumerate(utm_polygons):
                 if i != j and j not in used_indices:
-                    # If poly_i contains poly_j, then poly_j is a hole
                     if poly_i.contains(poly_j):
                         holes.append(poly_j.exterior.coords[:-1])  # Remove duplicate last point
                         used_indices.add(j)
@@ -395,6 +294,8 @@ def output_contours_to_gis_v3_10(
         
         if exteriors_with_holes:
             polygons_by_level[level] = exteriors_with_holes
+        
+        print(f"    Level {level:.0f} dB: {len(exteriors_with_holes)} polygons")
     
     # 2. Create filled contours by merging each level with all higher levels
     sorted_levels = sorted(polygons_by_level.keys())
@@ -407,43 +308,211 @@ def output_contours_to_gis_v3_10(
                 polys_to_merge.extend(polygons_by_level[higher_level])
         
         if polys_to_merge:
-            # Merge all polygons (this naturally preserves holes)
+            # Merge all polygons (preserves holes naturally)
             merged_utm = unary_union(polys_to_merge)
             
             # Ensure it's a MultiPolygon for consistent handling
             if merged_utm.geom_type == 'Polygon':
                 merged_utm = MultiPolygon([merged_utm])
             
-            # Convert to WGS84
-            polygon_wgs84 = transform(transformer.transform, merged_utm)
-            
-            # Calculate total area
+            # Calculate area in UTM (square meters)
             if merged_utm.geom_type == 'Polygon':
                 area_m2 = abs(merged_utm.area)
             else:  # MultiPolygon
                 area_m2 = sum(abs(poly.area) for poly in merged_utm.geoms)
             
-            if area_m2 >= min_area_sq_meters:
-                features.append({
-                    'geometry': polygon_wgs84,
-                    'properties': {
-                        'Z_LEVEL': float(level),
-                        'AREA_M2': round(area_m2, 2)
-                    }
-                })
+            # Convert to acres for convenience
+            area_acres = area_m2 / 4046.86
+            
+            # Transform to WGS84
+            polygon_wgs84 = transform(transformer.transform, merged_utm)
+            
+            features.append({
+                'geometry': polygon_wgs84,
+                'properties': {
+                    'LEVEL_DB': float(level),
+                    'AREA_M2': round(area_m2, 2),
+                    'AREA_ACRES': round(area_acres, 2)
+                }
+            })
     
-    # 3. Write to GeoJSON
+    return features
+
+
+def _write_geojson(features: List[Dict[str, Any]], output_path: str):
+    """
+    Write features to GeoJSON file.
+    
+    Args:
+        features: List of feature dictionaries
+        output_path: Path to output file
+    """
+    
     schema = {
         'geometry': 'MultiPolygon',
-        'properties': {'Z_LEVEL': 'float', 'AREA_M2': 'float'}
+        'properties': {
+            'LEVEL_DB': 'float',
+            'AREA_M2': 'float',
+            'AREA_ACRES': 'float'
+        }
     }
     
-    geojson_filename = f"{output_base_name}.geojson"
-    with fiona.open(
-        geojson_filename, 'w', driver='GeoJSON', crs="EPSG:4326", schema=schema
-    ) as c:
+    with fiona.open(output_path, 'w', driver='GeoJSON', crs="EPSG:4326", schema=schema) as c:
         for feat in features:
-            c.write({'geometry': mapping(feat['geometry']), 'properties': feat['properties']})
-    print(f"✅ Wrote {len(features)} features to {geojson_filename}")
+            c.write({
+                'geometry': mapping(feat['geometry']),
+                'properties': feat['properties']
+            })
+    
+    print(f"\n  ✅ Wrote {len(features)} features to {output_path}")
 
-    return features
+
+# =============================================================================
+# CONTOUR CLASS
+# =============================================================================
+
+class Contour:
+    """
+    Represents a generated acoustic contour.
+    
+    Stores metadata about the contour and path to the generated file.
+    The actual geometry is stored in the GeoJSON file.
+    """
+    
+    def __init__(
+        self,
+        file_path: str,
+        siren_id: str = None,
+        siren_name: str = None,
+        contour_levels: List[float] = None,
+        contour_type: str = 'individual',
+        metric: str = 'dBC',
+        num_receivers: int = 0,
+        num_features: int = 0
+    ):
+        """
+        Initialize Contour object.
+        
+        Args:
+            file_path: Path to generated GeoJSON file
+            siren_id: ID of siren (or None for combined)
+            siren_name: Name of siren (or "Combined")
+            contour_levels: dB levels that were contoured
+            contour_type: 'individual', 'combined_max', 'combined_sum'
+            metric: 'dBC' or 'dBA'
+            num_receivers: Number of receivers used
+            num_features: Number of polygon features generated
+        """
+        self.file_path = file_path
+        self.siren_id = siren_id
+        self.siren_name = siren_name
+        self.contour_levels = contour_levels or []
+        self.contour_type = contour_type
+        self.metric = metric
+        self.num_receivers = num_receivers
+        self.num_features = num_features
+        self.created = datetime.now()
+    
+    def exists(self) -> bool:
+        """Check if contour file exists."""
+        import os
+        return os.path.exists(self.file_path)
+    
+    def get_filename(self) -> str:
+        """Get just the filename (not full path)."""
+        import os
+        return os.path.basename(self.file_path)
+    
+    def delete(self):
+        """Delete the contour file."""
+        import os
+        if self.exists():
+            os.remove(self.file_path)
+    
+    def __repr__(self) -> str:
+        """String representation."""
+        return (f"Contour(siren='{self.siren_name}', metric={self.metric}, "
+                f"levels={self.contour_levels}, features={self.num_features})")
+
+
+def create_contour(
+    receivers: List[Receiver],
+    output_path: str,
+    contour_levels: List[float],
+    metric: str = 'dBC',
+    siren_id: str = None,
+    siren_name: str = None,
+    contour_type: str = 'individual',
+    resolution_m: float = 20.0
+) -> Contour:
+    """
+    Generate contour and return Contour object with metadata.
+    
+    Convenience function that generates the contour file and wraps
+    it in a Contour object for easy management.
+    
+    Args:
+        receivers: List of Receiver objects with results
+        output_path: Path for output GeoJSON file
+        contour_levels: dB levels to contour
+        metric: 'dBC' or 'dBA'
+        siren_id: Optional siren ID
+        siren_name: Optional siren name
+        contour_type: Type of contour
+        resolution_m: Grid resolution
+    
+    Returns:
+        Contour object with metadata
+    
+    Example:
+        >>> grid = [r for r in all_receivers if r.name is None]
+        >>> contour = create_contour(
+        ...     receivers=grid,
+        ...     output_path="contours/siren1_dbc.geojson",
+        ...     contour_levels=[60, 70, 80, 90],
+        ...     metric='dBC',
+        ...     siren_id="siren_1",
+        ...     siren_name="Main Street Siren"
+        ... )
+        >>> print(contour)
+    """
+    
+    # Generate contour file
+    features = generate_contour_from_receivers(
+        receivers=receivers,
+        output_path=output_path,
+        contour_levels=contour_levels,
+        metric=metric,
+        resolution_m=resolution_m
+    )
+    
+    # Create and return Contour object
+    return Contour(
+        file_path=output_path,
+        siren_id=siren_id,
+        siren_name=siren_name,
+        contour_levels=contour_levels,
+        contour_type=contour_type,
+        metric=metric,
+        num_receivers=len(receivers),
+        num_features=len(features)
+    )
+
+
+# =============================================================================
+# TESTING CODE
+# =============================================================================
+
+if __name__ == "__main__":
+    print("ContourLogic module loaded successfully!")
+    print("\nThis module generates acoustic contours from Receiver objects.")
+    print("\nExample usage:")
+    print("  from ContourLogic import create_contour")
+    print("  ")
+    print("  grid_receivers = [r for r in all_receivers if r.name is None]")
+    print("  contour = create_contour(")
+    print("      receivers=grid_receivers,")
+    print("      output_path='contours/siren1_dbc.geojson',")
+    print("      contour_levels=[60, 70, 80, 90],")
+    print("      metric='dBC'")
+    print("  )")

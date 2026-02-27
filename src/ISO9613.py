@@ -21,7 +21,6 @@ Date: February 2026
 import numpy as np
 from typing import List
 
-
 # =============================================================================
 # GROUND ATTENUATION (ISO 9613-2)
 # =============================================================================
@@ -54,19 +53,27 @@ def calculate_ground_attenuation(paths, source_levels: np.ndarray,
     # Standard octave band frequencies
     octave_freqs = np.array([63, 125, 250, 500, 1000, 2000, 4000, 8000])
     
+    # Get active band information from paths
+    active_indices = paths.active_band_indices
+    active_frequencies = paths.active_frequencies
+    
+    print(f"    Ground attenuation: processing {len(active_indices)} of {n_frequencies} frequency bands")
+    
     # Initialize output array
     Agr = np.zeros((n_receivers, n_frequencies))
     
     # Loop through each receiver (cannot vectorize due to path-dependent logic)
     for i in range(n_receivers):
-        Agr[i, :] = _calculate_ground_atten_single_receiver(
+        # Only calculate active frequency bands for efficiency
+        Agr[i, active_indices] = _calculate_ground_atten_single_receiver(
             src_hgt=paths.source.height_m,
             rec_hgt=paths.receivers[i].z_agl,
-            frequencies=frequencies,
+            frequencies=active_frequencies,  # Only active frequencies
             octave_freqs=octave_freqs,
             dist=paths.distance_samples[i, :],
             flow=paths.impedance_samples[i, :]
         )
+        # Inactive bands remain 0.0
     
     # Ground attenuation cannot be negative
     Agr = np.maximum(0, Agr)
@@ -328,18 +335,26 @@ def calculate_screening(paths, source_levels: np.ndarray,
     frequencies = source_levels[0, :]
     n_frequencies = len(frequencies)
     
+    # Get active band information from paths
+    active_indices = paths.active_band_indices
+    active_frequencies = paths.active_frequencies
+    
+    print(f"    Screening: processing {len(active_indices)} of {n_frequencies} frequency bands")
+
     # Initialize output array
     Ascreen = np.zeros((n_receivers, n_frequencies))
     
     # Loop through each receiver
     for i in range(n_receivers):
-        Ascreen[i, :] = _calculate_screening_single_receiver(
+        # Only calculate active frequency bands for efficiency
+        Ascreen[i, active_indices] = _calculate_screening_single_receiver(
             src_hgt=paths.source.height_m,
             rec_hgt=paths.receivers[i].z_agl,
-            frequencies=frequencies,
+            frequencies=active_frequencies,  # Only active frequencies
             x_array=paths.distance_samples[i, :],
             y_array=paths.elevation_samples[i, :]
         )
+        # Inactive bands remain 0.0
     
     return Ascreen
 

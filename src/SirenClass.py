@@ -53,6 +53,12 @@ class Siren:
         # Load source levels from file into dictionary
         self.source_levels = self._load_source_levels(source_level_file)
 
+        # Identify active frequency bands (not -999 dB)
+        self._identify_active_bands()
+
+        # Calculate frequency-weighted source levels
+        self._calculate_weighted_source_levels()
+
         # --- Analysis Data (Populated after Calculation) ---
         # Stores the list of analysis points (Lat, Lon, Z_AGL) used by the propagation program.
         self.analysis_points: Optional[List[AnalysisPoint]] = None
@@ -455,44 +461,199 @@ class Siren:
         return os.path.join('cached_contours', filename_prefix)
     
     def _load_source_levels(self, source_level_file: str) -> np.ndarray:
-        """
-        Loads source level data from a CSV file and returns a 2D numpy array.
+            """
+            Loads source level data from a CSV file and returns a 2D numpy array.
+            
+            New format (as of 2026):
+                Row 1: Name:,<siren_name>
+                Row 2: Freq,Level (header)
+                Row 3+: <frequency>,<level> pairs
+            
+            Args:
+                source_level_file: Path to the CSV file containing source levels.
+            
+            Returns:
+                2D numpy array of shape [2, nfreq] where:
+                    array[0, :] = frequencies (Hz) as floats
+                    array[1, :] = sound levels (dB) as floats
+            
+            Raises:
+                FileNotFoundError: If the source level file doesn't exist
+                ValueError: If the CSV file format is invalid
+            """
+            import csv
+            
+            try:
+                with open(source_level_file, 'r') as f:
+                    reader = csv.reader(f)
+                    rows = list(reader)
+                    
+                    if len(rows) < 3:
+                        raise ValueError(f"Source level file must have at least 3 rows (name, header, data), found {len(rows)}")
+                    
+                    # Check for new format (Row 1 starts with "Name:")
+                    if rows[0][0].strip().startswith('Name:'):
+                        # New format
+                        siren_name_from_file = rows[0][1].strip() if len(rows[0]) > 1 else "Unknown"
+                        
+                        # Verify header row
+                        if not (rows[1][0].strip().lower() in ['freq', 'frequency'] and 
+                                rows[1][1].strip().lower() == 'level'):
+                            raise ValueError(f"Invalid header row. Expected 'Freq,Level', found '{rows[1][0]},{rows[1][1]}'")
+                        
+                        # Parse data rows (skip first 2 rows)
+                        frequencies = []
+                        levels = []
+                        
+                        for row in rows[2:]:
+                            if len(row) >= 2 and row[0].strip():  # Skip empty rows
+                                try:
+                                    freq = float(row[0].strip())
+                                    level = float(row[1].strip())
+                                    frequencies.append(freq)
+                                    levels.append(level)
+                                except ValueError:
+                                    # Skip rows that can't be parsed
+                                    continue
+                        
+                        if len(frequencies) == 0:
+                            raise ValueError("No valid frequency/level data found in file")
+                        
+                        frequencies = np.array(frequencies, dtype=float)
+                        levels = np.array(levels, dtype=float)
+                        
+                        print(f"Loaded source levels for '{siren_name_from_file}': {len(frequencies)} frequency bands")
+                    
+                    else:
+                        # Old format (2 rows: frequencies, levels)
+                        if len(rows) != 2:
+                            raise ValueError(f"Old format source level file must have exactly 2 rows, found {len(rows)}")
+                        
+                        frequencies = np.array([float(val) for val in rows[0]], dtype=float)
+                        levels = np.array([float(val) for val in rows[1]], dtype=float)
+                        
+                        print(f"Loaded source levels (old format): {len(frequencies)} frequency bands")
+                    
+                    if len(frequencies) != len(levels):
+                        raise ValueError(f"Mismatch between frequencies ({len(frequencies)}) and levels ({len(levels)})")
+                    
+                    # Create [2, nfreq] array
+                    source_level_array = np.vstack([frequencies, levels])
+                    
+                    return source_level_array
+                    
+            except FileNotFoundError:
+                raise FileNotFoundError(f"Source level file not found: {source_level_file}")
+            except ValueError as e:
+                raise ValueError(f"Error parsing source level file: {e}")
         
-        Args:
-            source_level_file: Path to the CSV file containing source levels.
-                            First row: frequencies, Second row: sound levels
+    def _identify_active_bands(self):
+            """
+            Identify which frequency bands have actual data (not -999 dB).
+            
+            Sets the following attributes:
+                active_bands_mask: Boolean array indicating which bands are active
+                active_band_indices: Array of indices for active bands
+                n_active_bands: Count of active bands
+                active_frequencies: Array of active frequency values
+                active_source_levels: Array of source levels for active bands only
+            
+            This enables optimization by skipping calculations for inactive bands.
+            """
+            if self.source_levels is None:
+                # No source levels loaded yet
+                self.active_bands_mask = None
+                self.active_band_indices = np.array([], dtype=int)
+                self.n_active_bands = 0
+                self.active_frequencies = np.array([], dtype=float)
+                self.active_source_levels = np.array([], dtype=float)
+                return
+            
+            # Extract source spectrum (dB levels)
+            source_spectrum = self.source_levels[1, :]
+            
+            # Identify active bands (level > -500 dB)
+            # We use -500 as threshold to catch -999 and similar markers
+            self.active_bands_mask = source_spectrum > -500
+            self.active_band_indices = np.where(self.active_bands_mask)[0]
+            self.n_active_bands = len(self.active_band_indices)
+            
+            # Extract active frequencies and levels
+            all_frequencies = self.source_levels[0, :]
+            self.active_frequencies = all_frequencies[self.active_bands_mask]
+            self.active_source_levels = source_spectrum[self.active_bands_mask]
+            
+            print(f"Siren '{self.name}': {self.n_active_bands} active frequency bands of {len(source_spectrum)}")
+        
+    @property
+    def has_full_spectrum(self) -> bool:
+        """True if using all frequency bands (no -999 values)."""
+        return self.n_active_bands == len(self.source_levels[1, :])
+    
+    @property  
+    def is_octave_band(self) -> bool:
+        """True if using typical 8 octave bands."""
+        return self.n_active_bands == 8      
+      
+    def _calculate_weighted_source_levels(self):
+            """
+            Calculate A-weighted and C-weighted source levels for the siren.
+            
+            Uses the full spectrum (all 22 bands) and applies standard weighting curves.
+            Stores results as dBA and dBC attributes.
+            
+            These values represent the siren's published source level at reference distance
+            and are used for validation calculations.
+            """
+            from Weightings import calculate_dBA, calculate_dBC, validate_frequencies
+            
+            if self.source_levels is None:
+                self.source_level_dBA = None
+                self.source_level_dBC = None
+                return
+            
+            # Verify frequencies match standard
+            source_frequencies = self.source_levels[0, :]
+            if not validate_frequencies(source_frequencies):
+                print(f"WARNING: Siren '{self.name}' frequencies do not match standard grid")
+                self.source_level_dBA = None
+                self.source_level_dBC = None
+                return
+            
+            # Get source spectrum
+            source_spectrum = self.source_levels[1, :]
+            
+            # Calculate weighted levels using Weightings module
+            self.source_level_dBC = calculate_dBC(source_spectrum)
+            self.source_level_dBA = calculate_dBA(source_spectrum)
+            
+            print(f"Siren '{self.name}' source levels: {self.source_level_dBC:.1f} dBC, {self.source_level_dBA:.1f} dBA")
+        
+    def get_source_level_dBC(self) -> float:
+        """
+        Get the C-weighted source level for this siren.
         
         Returns:
-            2D numpy array of shape [2, nfreq] where:
-                array[0, :] = frequencies (Hz) as floats
-                array[1, :] = sound levels (dB) as floats
+            C-weighted source level in dB
         
         Raises:
-            FileNotFoundError: If the source level file doesn't exist
-            ValueError: If the CSV file doesn't have exactly 2 rows
+            ValueError: If source levels haven't been calculated
         """
-        import csv
+        if self.source_level_dBC is None:
+            raise ValueError(f"Source level dBC not calculated for siren '{self.name}'")
+        return self.source_level_dBC
+    
+    def get_source_level_dBA(self) -> float:
+        """
+        Get the A-weighted source level for this siren.
         
-        try:
-            with open(source_level_file, 'r') as f:
-                reader = csv.reader(f)
-                rows = list(reader)
-                
-                if len(rows) != 2:
-                    raise ValueError(f"Source level file must have exactly 2 rows (frequencies and levels), found {len(rows)}")
-                
-                frequencies = np.array([float(val) for val in rows[0]], dtype=float)
-                levels = np.array([float(val) for val in rows[1]], dtype=float)
-                
-                if len(frequencies) != len(levels):
-                    raise ValueError(f"Mismatch between frequencies ({len(frequencies)}) and levels ({len(levels)})")
-                
-                # Create [2, nfreq] array
-                source_level_array = np.vstack([frequencies, levels])
-                
-                return source_level_array
-                
-        except FileNotFoundError:
-            raise FileNotFoundError(f"Source level file not found: {source_level_file}")
-        except ValueError as e:
-            raise ValueError(f"Error parsing source level file: {e}")
+        Returns:
+            A-weighted source level in dB
+        
+        Raises:
+            ValueError: If source levels haven't been calculated
+        """
+        if self.source_level_dBA is None:
+            raise ValueError(f"Source level dBA not calculated for siren '{self.name}'")
+        return self.source_level_dBA    
+    
