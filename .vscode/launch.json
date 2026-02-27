@@ -5,7 +5,7 @@
       "name": "Python: Debug classTest",
       "type": "python",
       "request": "launch",
-      "program": "${workspaceFolder}/src/Test_basic_components.py",
+      "program": "${workspaceFolder}/src/test_full_system.py",
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": true
