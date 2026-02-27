@@ -160,9 +160,10 @@ def test_full_calculation():
         'grid_spacing_m': 100,
         'calc_distance_m': calc_radius_m,
         'grid_height_m': 1.4,
-        'temperature_c': 15,
-        'relative_humidity_pct': 70,
-        'atm_pressure_kpa': 101.325
+        'temperature_c': 20,
+        'relative_humidity_pct': 50,
+        'atm_pressure_kpa': 101.325,
+        'meteorological_factor': 3  # C0 correction factor
     }
     
     print("Calculation parameters:")
