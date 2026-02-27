@@ -92,7 +92,6 @@ def calculate_atmospheric(paths, source_frequencies: np.ndarray,
     
     return Aatm
 
-
 def calculate_universal_attenuations(paths, source_frequencies: np.ndarray,
                                     parameters: dict, 
                                     ref_distance: float = 30.48) -> dict:
