@@ -119,6 +119,8 @@ config_private.py
 test_output/
 temp/
 tmp/
+GIS_out/
+cached_contours/
 
 # Large data files
 *.hdf5
@@ -126,3 +128,18 @@ tmp/
 *.nc
 *.grib
 *.grib2
+*.dll
+*.exe
+*.grib
+*.grib2
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+.conda/
+.claude
+
+# IDE
+.vscode/
+.idea/
