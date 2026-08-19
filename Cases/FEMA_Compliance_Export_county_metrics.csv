@@ -1,0 +1,3 @@
+state,county,num_blocks,low_density_blocks,high_density_blocks,total_population,compliant_population,noncompliant_population,compliance_rate,compliance_percent
+North Carolina,Buncombe County,269,62,207,11729.33,5076.14,6653.19,0.432774,43.28%
+TOTAL,EPZ,269,62,207,11729.33,5076.14,6653.19,0.432774,43.28%

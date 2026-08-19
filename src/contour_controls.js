@@ -414,7 +414,7 @@ function updateContourControlTree(sirenContourData) {
         
         sirenDiv.appendChild(sirenHeader);
         sirenDiv.appendChild(levelsDiv);
-        addFEMAOverlayControl(sirenDiv, siren);
+        // addFEMAOverlayControl(sirenDiv, siren);
         content.appendChild(sirenDiv);
     });
     
@@ -612,7 +612,7 @@ function addFEMAOverlayControl(sirenDiv, siren) {
 function toggleFEMAOverlay(sirenId, isVisible) {
     console.log(`toggleFEMAOverlay: ${sirenId}, visible: ${isVisible}`);
     
-    // Find and toggle the FEMA layer
+    // Search contour layers array
     femaOverlayLayers.forEach(function(layerInfo) {
         if (layerInfo.sirenId === sirenId) {
             layerInfo.layer.setMap(isVisible ? map : null);
@@ -620,6 +620,17 @@ function toggleFEMAOverlay(sirenId, isVisible) {
             console.log(`Toggled FEMA overlay for siren ${sirenId}`);
         }
     });
+
+    // Also search FEMA compliance layers (stored separately in window.femaOverlayLayers)
+    if (window.femaOverlayLayers) {
+        window.femaOverlayLayers.forEach(function(layerInfo) {
+            if (layerInfo.sirenId === sirenId) {
+                layerInfo.layer.setMap(isVisible ? map : null);
+                layerInfo.visible = isVisible;
+                console.log(`Toggled FEMA compliance overlay for ${sirenId}`);
+            }
+        });
+    }
 }
 
 /**

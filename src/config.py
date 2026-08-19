@@ -106,7 +106,7 @@ DEFAULT_MAP_CENTER_LNG = -82.551
 DEFAULT_MAP_ZOOM = 12
 
 # Google Maps API Key (should be moved to environment variable in production)
-GOOGLE_MAPS_API_KEY = "AIzaSyDoMDRhqYGxyFzZHkYnPm6QZjxjWA-ZvhM"
+GOOGLE_MAPS_API_KEY = "AIzaSyB-Op9mKMqUWwcYrPDNWXkSAB0sBFi94FI"
 
 
 # =============================================================================

@@ -20,6 +20,12 @@ from geopy.point import Point
 
 from Receiver import Receiver
 
+_STANDARD_FREQUENCIES = np.array([
+    63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
+    1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000
+])
+
+_SILENT_SPECTRUM = np.full(22, -999.0)
 
 # =============================================================================
 # GRID GENERATION FUNCTIONS
@@ -62,7 +68,12 @@ def polar_grid(center_lat: float,
     )
     
     # Convert to Receiver objects
-    receivers = [Receiver(lat, lon, z) for lat, lon, z in point_tuples]
+    receivers = [
+    Receiver(lat, lon, z,
+             spectrum=_SILENT_SPECTRUM.copy(),
+             frequencies=_STANDARD_FREQUENCIES.copy())
+             for lat, lon, z in point_tuples
+            ]
     
     print(f"Created polar grid: {len(receivers):,} receivers")
     
@@ -101,7 +112,12 @@ def rectangular_grid(lower_left: Tuple[float, float],
     )
     
     # Convert to Receiver objects
-    receivers = [Receiver(lat, lon, z) for lat, lon, z in point_tuples]
+    receivers = [
+    Receiver(lat, lon, z,
+             spectrum=_SILENT_SPECTRUM.copy(),
+             frequencies=_STANDARD_FREQUENCIES.copy())
+             for lat, lon, z in point_tuples
+           ]
     
     return receivers
 

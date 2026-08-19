@@ -15,6 +15,7 @@ Author: Bruce (with Claude assistance)
 Date: February 2026
 """
 
+from matplotlib.pyplot import grid
 import numpy as np
 from typing import List, Dict, Optional
 from geopy.distance import geodesic
@@ -25,7 +26,76 @@ from ReceiverGrid import polar_grid, rectangular_grid
 from PropagationPaths import PropagationPaths
 from UniversalAttenuation import calculate_universal_attenuations
 import ISO9613
-from Weightings import STANDARD_FREQUENCIES, calculate_dBA, calculate_dBC
+from StudyArea_class import StudyArea, get_study_area_corners
+
+# =============================================================================
+# EXCEPTIONS
+# =============================================================================
+
+class CalculationCancelledException(Exception):
+    """Exception raised when user cancels the calculation."""
+    pass
+
+# =============================================================================
+# FREQUENCY WEIGHTING CONSTANTS
+# =============================================================================
+
+# Standard third-octave center frequencies (63 Hz to 8 kHz) - FIXED
+STANDARD_FREQUENCIES = np.array([
+    63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
+    1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000
+])
+
+# Pre-computed A-weighting factors (IEC 61672) - matches STANDARD_FREQUENCIES order
+A_WEIGHTS = np.array([
+    -26.22, -22.4, -19.14, -16.19, -13.24, -10.85, -8.67, -6.64, 
+    -4.77, -3.25, -1.91, -0.79, 0, 0.58, 0.99, 1.2, 1.27, 1.2, 
+    0.96, 0.55, -0.12, -1.15
+])
+
+# Pre-computed C-weighting factors (IEC 61672) - matches STANDARD_FREQUENCIES order
+C_WEIGHTS = np.array([
+    -0.82, -0.5, -0.3, -0.17, -0.08, -0.03, 0, 0.02, 0.03, 0.03, 
+    0.03, 0.02, 0, -0.03, -0.09, -0.17, -0.3, -0.5, -0.83, -1.29, 
+    -1.99, -3.05
+])
+
+
+def _aweight(levels: np.ndarray) -> float:
+    """
+    Calculate A-weighted level from third-octave band levels.
+    
+    Fully vectorized calculation using pre-computed weighting array.
+    Handles -999 dB values (silent bands) naturally.
+    
+    Args:
+        levels: Array of 22 sound pressure levels in dB
+    
+    Returns:
+        Overall A-weighted level in dB
+    """
+    weighted_levels = levels + A_WEIGHTS
+    sum_energy = np.sum(10**(weighted_levels / 10))
+    return 10 * np.log10(sum_energy)
+
+
+def _cweight(levels: np.ndarray) -> float:
+    """
+    Calculate C-weighted level from third-octave band levels.
+    
+    Fully vectorized calculation using pre-computed weighting array.
+    Handles -999 dB values (silent bands) naturally.
+    
+    Args:
+        levels: Array of 22 sound pressure levels in dB
+    
+    Returns:
+        Overall C-weighted level in dB
+    """
+    weighted_levels = levels + C_WEIGHTS
+    sum_energy = np.sum(10**(weighted_levels / 10))
+    return 10 * np.log10(sum_energy)
+
 
 class CalculationJob:
     """
@@ -39,7 +109,7 @@ class CalculationJob:
     - Result organization
     """
     
-    def __init__(self, study_area, siren_list: List, parameters: dict):
+    def __init__(self, siren_list: List, parameters: dict):
         """
         Initialize calculation job.
         
@@ -59,10 +129,17 @@ class CalculationJob:
         Raises:
             ValueError: If sirens have mismatched frequency arrays
         """
-        self.study_area = study_area
+        LL_COORD, UR_COORD = get_study_area_corners(siren_list) 
+        self.study_area = StudyArea(LL_COORD, UR_COORD)
         self.siren_list = siren_list
         self.parameters = parameters
+        self.combined_contour = None
+        self.metadata_file = None
+        self.receivers = None
 
+        # Validate that all sirens have the same frequency grid
+        self._validate_siren_frequencies()
+        
         # Store universal frequency grid (all sirens have the same)
         self.frequencies = self.siren_list[0].source_levels[0, :]
         
@@ -89,28 +166,202 @@ class CalculationJob:
     # MAIN EXECUTION
     # =========================================================================
     
-    def execute(self, user_locations: Optional[List[Dict]] = None) -> List[Receiver]:
+    def execute(self, user_locations: Optional[List[Dict]] = None,
+            cancel_check=None,
+            siren_callback=None,
+            point_callback=None) -> List[Receiver]:
         """
         Execute complete calculation workflow.
-        
+
+        Automatically performs:
+        1. Acoustic calculations
+        2. Contour generation
+        3. Metadata saving
+
         Args:
             user_locations: Optional list of user-defined locations:
                 [{'lat': 35.77, 'lon': -78.63, 'z_agl': 1.4, 'name': 'Hospital'}, ...]
-        
+            cancel_check: Optional function() -> bool — return True to abort.
+            siren_callback: Optional function(index: int, total: int, name: str)
+                            Called just before each siren's calculation begins.
+                            index is 1-based.
+            point_callback: Optional function(current: int, total: int)
+                            Called periodically during receiver calculation so
+                            the GUI can update its progress bar.
+
         Returns:
             List of all Receiver objects with calculated results
+
+        Raises:
+            CalculationCancelledException: If user cancels the calculation
         """
+        # Store callbacks as instance variables
+        self._cancel_check = cancel_check
+        self._siren_callback = siren_callback
+        self._point_callback = point_callback
+
         mode = self.parameters.get('contour_mode', 'individual')
         
+        # Execute calculations based on mode
         if mode == 'individual':
-            return self._execute_individual(user_locations)
+            self.receivers = self._execute_individual(user_locations)
         elif mode in ['combined_max', 'combined_sum']:
-            return self._execute_combined(user_locations)
+            self.receivers = self._execute_combined(user_locations)
         elif mode == 'none':
-            return self._execute_validation_only(user_locations)
+            self.receivers = self._execute_validation_only(user_locations)
         else:
             raise ValueError(f"Unknown contour mode: {mode}")
-    
+        
+        # 2. Generate contours (if applicable)
+        if mode != 'none':
+            print(f"\n{'='*70}")
+            print("GENERATING CONTOURS")
+            print(f"{'='*70}")
+            self._generate_contours()
+        
+        # 3. Save metadata
+        print(f"\n{'='*70}")
+        print("SAVING METADATA")
+        print(f"{'='*70}")
+        self.save_metadata('.')
+        
+        print(f"\n{'='*70}")
+        print("CALCULATION COMPLETE")
+        print(f"{'='*70}\n")
+        
+        return self.receivers
+
+    def save_metadata(self, output_dir='.'):
+        """
+        Save calculation metadata to JSON file.
+        
+        Args:
+            output_dir: Directory to save metadata file
+        
+        Returns:
+            Path to saved metadata file
+        """
+        import json
+        import uuid
+        from datetime import datetime
+        import os
+        import platform
+        import sys
+        
+        # Generate unique calculation ID
+        calc_id = str(uuid.uuid4())
+        timestamp = datetime.now().isoformat()
+        
+        metadata = {
+            'calculation_id': calc_id,
+            'timestamp': timestamp,
+            'version': '2.0.0',
+            'acoustic_model': self.parameters.get('acoustic_model', 'ISO9613'),
+            'parameters': self.parameters,
+            'sirens': [
+                {
+                    'id': s.id,
+                    'name': s.name,
+                    'lat': s.lat,
+                    'lon': s.lng,
+                    'height_m': s.height_m,
+                    'siren_type': getattr(s, 'siren_type', 'Unknown')
+                } for s in self.siren_list
+            ],
+            'study_area': {
+                'lower_left': self.study_area.lower_left,
+                'upper_right': self.study_area.upper_right
+            },
+            'system': {
+                'platform': platform.platform(),
+                'python_version': sys.version,
+            }
+        }
+        
+        # Save to file
+        filename = f"calculation_metadata_{calc_id[:8]}.json"
+        filepath = os.path.join(output_dir, filename)
+        
+        with open(filepath, 'w') as f:
+            json.dump(metadata, f, indent=2)
+        
+        self.metadata_file = filepath
+        print(f"  ✓ Metadata saved to: {filepath}")
+        
+        return filepath
+
+    def _generate_contours(self):
+        """Generate contour files using ContourLogic module."""
+        from ContourLogic import create_contour
+        import os
+        
+        mode = self.parameters.get('contour_mode', 'individual')
+        contour_levels = self.parameters.get('contour_levels', [60, 70, 80, 90, 100])
+        metric = self.parameters.get('metric', 'dBC')
+        output_dir = self.parameters.get('output_dir', 'contours')
+        
+        os.makedirs(output_dir, exist_ok=True)
+        
+        if mode == 'individual':
+            # Use the per-siren receiver mapping
+            for siren in self.siren_list:
+                # Get receivers for THIS siren from the stored mapping
+                if not hasattr(self, 'receivers_by_siren') or siren.id not in self.receivers_by_siren:
+                    print(f"  ⚠️  No receivers found for {siren.name}, skipping")
+                    continue
+                
+                # Filter grid receivers only (exclude validation/user)
+                siren_receivers = [
+                    r for r in self.receivers_by_siren[siren.id]
+                    if r.name is None
+                ]
+                
+                if not siren_receivers:
+                    print(f"  ⚠️  No grid receivers for {siren.name}, skipping contour")
+                    continue
+                
+                # Generate filename
+                safe_name = siren.name.replace(' ', '_').replace('/', '_')
+                output_path = os.path.join(output_dir, f"{safe_name}_{metric}.geojson")
+                
+                # Create contour
+                contour = create_contour(
+                    receivers=siren_receivers,
+                    output_path=output_path,
+                    contour_levels=contour_levels,
+                    metric=metric,
+                    siren_id=siren.id,
+                    siren_name=siren.name,
+                    contour_type='individual'
+                )
+                
+                siren.contour_file_path = output_path
+                print(f"  ✓ {siren.name}: {contour.num_features} features → {output_path}")
+            
+            print(f"\n  Generated {len(self.siren_list)} individual contour files")
+        
+        elif mode in ['combined_max', 'combined_sum']:
+            # Combined mode: use ALL grid receivers
+            grid_receivers = [r for r in self.receivers if r.name is None]
+            
+            if not grid_receivers:
+                print(f"  ⚠️  No grid receivers, skipping contour generation")
+                return
+            
+            output_path = os.path.join(output_dir, f"combined_{metric}.geojson")
+            
+            self.combined_contour = create_contour(
+                receivers=grid_receivers,
+                output_path=output_path,
+                contour_levels=contour_levels,
+                metric=metric,
+                siren_id=None,
+                siren_name="Combined",
+                contour_type=mode
+            )
+            
+            print(f"  ✓ Combined: {self.combined_contour.num_features} features → {output_path}")
+
     # =========================================================================
     # INDIVIDUAL MODE
     # =========================================================================
@@ -128,12 +379,21 @@ class CalculationJob:
             List of all receivers (from all sirens)
         """
         all_receivers = []
-        
-        for siren in self.siren_list:
+        self.receivers_by_siren = {}
+
+        for siren_idx, siren in enumerate(self.siren_list, 1):
+            # Notify GUI: new siren starting
+            if self._siren_callback:
+                self._siren_callback(siren_idx, len(self.siren_list), siren.name)
+
+            # Early cancel check between sirens
+            if self._cancel_check and self._cancel_check():
+                raise CalculationCancelledException("Calculation cancelled by user")
+
             print(f"\n{'='*70}")
             print(f"PROCESSING: {siren.name} (Individual Mode)")
             print(f"{'='*70}")
-            
+
             # 1. Create validation receiver for THIS siren
             validation = self._create_validation_receiver(siren)
             
@@ -170,7 +430,10 @@ class CalculationJob:
             print(f"\n  Calculating acoustic levels...")
             self._calculate(siren, siren_receivers)
             
-            # 6. Collect results
+            # 6. Store mapping for contour generation
+            self.receivers_by_siren[siren.id] = siren_receivers  
+            
+            # 7. Collect all
             all_receivers.extend(siren_receivers)
             
             print(f"\n  ✓ Completed {siren.name}")
@@ -225,6 +488,9 @@ class CalculationJob:
             z_agl=self.parameters['grid_height_m']
         )
         
+        grid_lats = np.array([r.lat for r in grid])
+        grid_lons = np.array([r.lon for r in grid])
+
         # 3. Create user receivers (NOT duplicated - one set for all sirens)
         user_receivers = []
         if user_locations:
@@ -242,11 +508,31 @@ class CalculationJob:
         
         # 4. Calculate for each siren (accumulates at grid and user receivers)
         for i, siren in enumerate(self.siren_list, 1):
+            # Notify GUI: new siren starting
+            if self._siren_callback:
+                self._siren_callback(i, len(self.siren_list), siren.name)
+
+            # Early cancel check between sirens
+            if self._cancel_check and self._cancel_check():
+                raise CalculationCancelledException("Calculation cancelled by user")
+
             print(f"\n  [{i}/{len(self.siren_list)}] Calculating {siren.name}...")
             
             # Calculate grid + user receivers (these accumulate)
-            self._calculate(siren, grid + user_receivers)
-            
+            max_dist_m = self.parameters.get('calc_distance_m', float('inf'))
+            R = 6_371_000  # Earth radius in meters
+            dlat = np.radians(grid_lats - siren.lat)
+            dlon = np.radians(grid_lons - siren.lng)
+            a = (np.sin(dlat/2)**2 +
+                np.cos(np.radians(siren.lat)) * np.cos(np.radians(grid_lats)) *
+                np.sin(dlon/2)**2)
+            distances = 2 * R * np.arcsin(np.sqrt(a))
+            mask = distances <= max_dist_m
+            in_range = [r for r, keep in zip(grid, mask) if keep]
+            skipped = len(grid) - len(in_range)
+            print(f"    {siren.name}: {len(in_range):,} receivers in range, {skipped:,} skipped")
+            self._calculate(siren, in_range + user_receivers)
+
             # Calculate validation for THIS siren only (no accumulation)
             val_receiver = validation_receivers[i - 1]
             self._calculate(siren, [val_receiver])
@@ -324,63 +610,178 @@ class CalculationJob:
     def _calculate(self, siren, receivers: List[Receiver]):
         """
         Core calculation routine for one siren and a set of receivers.
-        
+
         Args:
             siren: Siren object
             receivers: List of Receiver objects to calculate
         """
+        total = len(receivers)
+
+        # Check for cancellation before starting expensive work
+        if self._cancel_check and self._cancel_check():
+            raise CalculationCancelledException("Calculation cancelled by user")
+
         # 1. Create propagation paths (vectorized)
         paths = PropagationPaths(siren, receivers, self.study_area, n_samples=100)
         paths.precompute_all()
-        
+
+        # Check again after the longest single blocking call
+        if self._cancel_check and self._cancel_check():
+            raise CalculationCancelledException("Calculation cancelled by user")
+
         # 2. Universal attenuations
         universal = calculate_universal_attenuations(
-            paths, 
+            paths,
             self.frequencies,
             self.parameters
         )
         Adiv = universal['divergence']
         Aatm = universal['atmospheric']
-        
+
         # 3. Model-specific attenuations
         Agr = self.model.calculate_ground_attenuation(paths, siren.source_levels, self.parameters)
-        Ascreen = self.model.calculate_screening(paths, siren.source_levels, self.parameters)
+        Ascreen_raw = self.model.calculate_screening(paths, siren.source_levels, self.parameters)
         Amisc = self.model.calculate_miscellaneous(paths, siren.source_levels, self.parameters)
-        
+
+        # Apply ISO 9613-2 screening limit: Abar = max(0, Dz - Agr)
+        Ascreen = np.maximum(0, Ascreen_raw - Agr)
+
         # 4. Total attenuation
         A_total = Adiv + Aatm + Agr + Ascreen + Amisc
-        
+
         # 5. Received levels
         source_spectrum = siren.source_levels[1, :]
         received_levels = source_spectrum[np.newaxis, :] - A_total
-        
-        # 6. Store results in receivers
+
+        # 6. Pre-calculate meteorological correction (vectorized)
+        C0 = self.parameters.get('meteorological_factor', 0)
+        src_hgt = paths.source.height_m
+        rec_heights = np.array([r.z_agl for r in receivers])
+        threshold_distances = 10 * (src_hgt + rec_heights)
+        Cmet_array = np.where(
+            paths.horizontal_distances <= threshold_distances,
+            0,
+            C0 * (1 - threshold_distances / paths.horizontal_distances)
+        )
+
+        # 7. Store results in receivers
+        # Report progress and check cancellation every 500 receivers.
+        # 500 is large enough to keep overhead negligible on big grids,
+        # but small enough to give ~sub-second cancel response times.
+        PROGRESS_INTERVAL = 500
         for i, receiver in enumerate(receivers):
+            if i % PROGRESS_INTERVAL == 0:
+                if self._cancel_check and self._cancel_check():
+                    raise CalculationCancelledException("Calculation cancelled by user")
+                if self._point_callback:
+                    self._point_callback(i, total)
+
             new_spectrum = received_levels[i, :]
-            
-            # Check if we should combine or store
+
             is_combined_mode = self.parameters.get('contour_mode') in ['combined_max', 'combined_sum']
-            
+
             if is_combined_mode and receiver.spectrum is not None:
-                # Accumulate (logarithmic sum)
-                # Note: -999 dB values naturally contribute ~0 to the sum
                 receiver.spectrum = 10 * np.log10(
                     10**(receiver.spectrum/10) + 10**(new_spectrum/10)
                 )
             else:
-                # First calculation or individual mode
                 receiver.spectrum = new_spectrum.copy()
-            
-            # Update frequencies and weighted levels
+
             receiver.frequencies = self.frequencies
-            
-            # Calculate weighted levels (internal functions, fully vectorized)
-            receiver.dBC = calculate_dBC(receiver.spectrum)
-            receiver.dBA = calculate_dBA(receiver.spectrum)
+
+            from Weightings import calculate_dBA, calculate_dBC
+            dBC_uncorrected = calculate_dBC(receiver.spectrum)
+            dBA_uncorrected = calculate_dBA(receiver.spectrum)
+
+            receiver.dBC = dBC_uncorrected - Cmet_array[i]
+            receiver.dBA = dBA_uncorrected - Cmet_array[i]
+
+        # Final progress tick so the bar reaches 100% for this siren
+        if self._point_callback:
+            self._point_callback(total, total)
     
     # =========================================================================
     # HELPER METHODS
     # =========================================================================
+    
+    def _validate_siren_frequencies(self):
+        """
+        Ensure all sirens have matching frequency arrays.
+        
+        All sirens must use the standard third-octave frequency grid.
+        If a siren doesn't produce sound at a certain frequency, that band
+        should be set to -999 dB in the source data.
+        
+        Raises:
+            ValueError: If frequency arrays don't match standard
+        """
+        if len(self.siren_list) < 2:
+            # Single siren - just validate against standard
+            siren_freqs = self.siren_list[0].source_levels[0, :]
+            
+            if len(siren_freqs) != len(STANDARD_FREQUENCIES):
+                raise ValueError(
+                    f"Siren frequency array length mismatch:\n"
+                    f"  {self.siren_list[0].name}: {len(siren_freqs)} bands\n"
+                    f"  Expected: {len(STANDARD_FREQUENCIES)} bands\n"
+                    f"All sirens must use standard third-octave frequencies:\n"
+                    f"  {STANDARD_FREQUENCIES}"
+                )
+            
+            if not np.allclose(siren_freqs, STANDARD_FREQUENCIES, rtol=1e-5):
+                raise ValueError(
+                    f"Frequency mismatch:\n"
+                    f"  {self.siren_list[0].name}: {siren_freqs} Hz\n"
+                    f"  Expected: {STANDARD_FREQUENCIES} Hz\n"
+                    f"All sirens must use standard third-octave frequencies."
+                )
+            
+            print(f"✓ Frequency validation passed")
+            print(f"  Siren uses standard grid: {STANDARD_FREQUENCIES} Hz")
+            return
+        
+        # Multiple sirens - validate all match
+        reference_freqs = self.siren_list[0].source_levels[0, :]
+        reference_name = self.siren_list[0].name
+        
+        # First siren must match standard
+        if len(reference_freqs) != len(STANDARD_FREQUENCIES):
+            raise ValueError(
+                f"Frequency array length mismatch:\n"
+                f"  {reference_name}: {len(reference_freqs)} bands\n"
+                f"  Expected: {len(STANDARD_FREQUENCIES)} bands\n"
+                f"All sirens must use standard third-octave frequencies."
+            )
+        
+        if not np.allclose(reference_freqs, STANDARD_FREQUENCIES, rtol=1e-5):
+            raise ValueError(
+                f"Frequency mismatch:\n"
+                f"  {reference_name}: {reference_freqs} Hz\n"
+                f"  Expected: {STANDARD_FREQUENCIES} Hz"
+            )
+        
+        # All other sirens must match first siren
+        for siren in self.siren_list[1:]:
+            siren_freqs = siren.source_levels[0, :]
+            
+            if len(reference_freqs) != len(siren_freqs):
+                raise ValueError(
+                    f"Frequency array length mismatch:\n"
+                    f"  {reference_name}: {len(reference_freqs)} bands\n"
+                    f"  {siren.name}: {len(siren_freqs)} bands\n"
+                    f"All sirens must have the same frequency grid."
+                )
+            
+            if not np.allclose(reference_freqs, siren_freqs, rtol=1e-5):
+                raise ValueError(
+                    f"Frequency mismatch:\n"
+                    f"  {reference_name}: {reference_freqs} Hz\n"
+                    f"  {siren.name}: {siren_freqs} Hz\n"
+                    f"All sirens must have identical frequency arrays."
+                )
+        
+        print(f"✓ Frequency validation passed")
+        print(f"  All {len(self.siren_list)} sirens use standard grid: {reference_freqs} Hz")
     
     def _create_validation_receiver(self, siren) -> Receiver:
         """

@@ -33,7 +33,7 @@ let epzBoundaryLayer = null; // Stores the EPZ boundary data layer
 
 // Constants used for siren categorization in the properties dialog
 let SIREN_TYPES = ['Type A', 'Type B', 'Type C', 'Type D']; // Default fallback
-const API_KEY = 'AIzaSyDoMDRhqYGxyFzZHkYnPm6QZjxjWA-ZvhM';
+const API_KEY = 'AIzaSyB-Op9mKMqUWwcYrPDNWXkSAB0sBFi94FI';
 
 // --- 1. INITIALIZATION & COMMUNICATION SETUP ---
 
@@ -551,19 +551,28 @@ function displayContours(geojsonString, sirenId, sirenName) {
         const geojson = JSON.parse(geojsonString);
         console.log(`GeoJSON parsed, features: ${geojson.features ? geojson.features.length : 'unknown'}`);
         
-        // Group features by Z_LEVEL
+        // Group features by Z_LEVEL.
+        // Parse to Number immediately — GeoJSON properties arrive as strings,
+        // so grouping on the raw string value causes getColorForLevel() to
+        // receive a string and produce wrong colors, and any null/undefined
+        // Z_LEVEL becomes NaN which shows as "NaN dBC" in the dialog.
         const featuresByLevel = {};
         geojson.features.forEach(function(feature) {
-            const level = feature.properties.Z_LEVEL;
-            if (!featuresByLevel[level]) {
-                featuresByLevel[level] = [];
+            const rawLevel = feature.properties.Z_LEVEL;
+            const levelNum = parseFloat(rawLevel);
+            if (isNaN(levelNum)) {
+                console.warn('Skipping feature with missing/non-numeric Z_LEVEL:', rawLevel);
+                return;
             }
-            featuresByLevel[level].push(feature);
+            if (!featuresByLevel[levelNum]) {
+                featuresByLevel[levelNum] = [];
+            }
+            featuresByLevel[levelNum].push(feature);
         });
-        
+
         // Create a separate data layer for EACH contour level
         Object.keys(featuresByLevel).forEach(function(level) {
-            const levelNum = parseFloat(level);
+            const levelNum = parseFloat(level); // key was set from a valid parseFloat above
             
             // Create a new data layer for this specific level
             const dataLayer = new google.maps.Data();
@@ -951,7 +960,7 @@ function displayFEMACompliant(geojsonString) {
     }
     
     console.log("Loading FEMA compliant areas for combined contour");
-    
+    window.femaOverlayLayers = [];
     try {
         const geojsonData = JSON.parse(geojsonString);
         
@@ -1012,7 +1021,10 @@ function displayFEMACompliant(geojsonString) {
         dataLayer.setMap(map);
         
         // Store layer info for combined contour
-        femaOverlayLayers.push({
+        if (!window.femaOverlayLayers) {
+            window.femaOverlayLayers = [];
+        }
+        window.femaOverlayLayers.push({
             sirenId: 'combined_compliant',
             sirenName: 'Combined (Compliant)',
             layer: dataLayer,
@@ -1104,7 +1116,7 @@ function displayFEMANonCompliant(geojsonString) {
             window.femaOverlayLayers = [];
         }
         
-        femaOverlayLayers.push({
+        window.femaOverlayLayers.push({
             sirenId: 'combined_noncompliant',
             sirenName: 'Combined (Non-Compliant)',
             layer: dataLayer,
@@ -1154,6 +1166,29 @@ function toggleEPZBoundary(isVisible) {
     }
     
     console.log("EPZ boundary visibility set to:", isVisible);
+}
+
+/**
+ * Toggle FEMA compliance overlay visibility
+ * Called from Python when the FEMA overlay checkbox is toggled
+ */
+function toggleFEMAOverlay(isVisible) {
+    if (!map) {
+        console.error("Map not initialized");
+        return;
+    }
+
+    if (!window.femaOverlayLayers || window.femaOverlayLayers.length === 0) {
+        console.warn("No FEMA overlay layers loaded to toggle");
+        return;
+    }
+
+    window.femaOverlayLayers.forEach(function(entry) {
+        entry.layer.setMap(isVisible ? map : null);
+        entry.visible = isVisible;
+    });
+
+    console.log("FEMA overlay visibility set to:", isVisible);
 }
 
 /**

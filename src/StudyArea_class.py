@@ -8,16 +8,66 @@ land cover (NLCD) data, eliminating Google Earth Engine dependency.
 
 import os
 import numpy as np
+import math
 from geopy.distance import geodesic
 import rasterio
 from rasterio.transform import rowcol
 from scipy.spatial.distance import euclidean
-from shapely.geometry import Point
 
 # Import the direct API fetchers
 from USGSElevationFetcher import USGSElevationFetcher
 from NLCDFetcher import NLCDFetcher
 from CensusFetcherAPI import CensusFetcherAPI
+from shapely.geometry import Point
+
+def get_study_area_corners(siren_list, PADDING_METERS=10000):
+    """
+    Calculates the minimum bounding box encompassing all sirens, then expands 
+    it by a 10km buffer in all directions.
+
+    Args:
+        siren_list (List[Siren]): List of Siren objects.
+        PADDING_METERS: Buffer distance in meters (default 10000)
+
+    Returns:
+        Tuple[Tuple[float, float], Tuple[float, float]]: 
+            (Lower-Left [Lon, Lat], Upper-Right [Lon, Lat])
+    """
+
+    from geopy.distance import geodesic
+
+    if not siren_list:
+        raise ValueError("Siren list cannot be empty when calculating study area.")
+    
+    # 1. Determine the Min/Max Lat/Lon of all sirens
+    min_lat = min(s.lat for s in siren_list)
+    max_lat = max(s.lat for s in siren_list)
+    min_lon = min(s.lng for s in siren_list)
+    max_lon = max(s.lng for s in siren_list)
+
+    # 2. Find the center of the current extent
+    center_lon = (min_lon + max_lon) / 2
+    center_lat = (min_lat + max_lat) / 2
+
+    # 3. Calculate expanded bounds using tuples (lat, lon)
+    north_point = geodesic(meters=PADDING_METERS).destination((max_lat, center_lon), 0)
+    south_point = geodesic(meters=PADDING_METERS).destination((min_lat, center_lon), 180)
+    east_point = geodesic(meters=PADDING_METERS).destination((center_lat, max_lon), 90)
+    west_point = geodesic(meters=PADDING_METERS).destination((center_lat, min_lon), 270)
+
+    # Round to nearest 0.1 deg to reduce terrain data downloads
+    south_point.latitude = math.floor(south_point.latitude * 10) / 10
+    north_point.latitude = math.ceil(north_point.latitude * 10) / 10
+    
+    west_point.longitude = math.floor(west_point.longitude * 10) / 10
+    east_point.longitude = math.ceil(east_point.longitude * 10) / 10
+
+    # 5. Assemble Final Corners
+    lower_left = (west_point.longitude, south_point.latitude)
+    upper_right = (east_point.longitude, north_point.latitude)
+
+    print(f"Study Area calculated: LL={lower_left}, UR={upper_right}")
+    return lower_left, upper_right
 
 # --- Global Configuration Constants ---
 COORDINATE_PRECISION = 4

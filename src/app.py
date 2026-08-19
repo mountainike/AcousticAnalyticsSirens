@@ -19,7 +19,6 @@ from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWebChannel import QWebChannel
 from bridge import WebChannelBridge # Import the communication bridge
 from SirenClass import Siren # Import the Siren class
-from CalcSirenContours import CalcSirens
 from siren_type_loader import load_siren_types_from_folder
 from SirenProgressDialog import run_siren_calculation_with_progress
 
@@ -483,6 +482,13 @@ class SirenAnalysisApp(QMainWindow):
         export_button_container.addStretch()
         fema_layout.addLayout(export_button_container)
         
+        # Show/Hide FEMA overlay checkbox
+        self.fema_overlay_checkbox = QCheckBox("Show FEMA Compliance Overlay")
+        self.fema_overlay_checkbox.setChecked(True)
+        self.fema_overlay_checkbox.setEnabled(False)  # Disabled until analysis is run
+        self.fema_overlay_checkbox.stateChanged.connect(self._toggle_fema_overlay_visibility)
+        fema_layout.addWidget(self.fema_overlay_checkbox)
+        
         # Status label for feedback
         self.fema_status_label = QLabel("")
         self.fema_status_label.setWordWrap(True)
@@ -708,18 +714,29 @@ class SirenAnalysisApp(QMainWindow):
             
             if not existing_siren:
                 # Create new Siren object
-                source_file = self.SIREN_TYPE_FILES.get(siren_dict.get('sirenType', 'Type A'), 'default.csv')
+                # Create new Siren object
+                csv_type = siren_dict.get('sirenType', self.SIREN_TYPES[0] if self.SIREN_TYPES else 'Type A')
+                source_file = self.SIREN_TYPE_FILES.get(csv_type, 'default.csv')
                 
+                # DEBUG: Print what's happening
+                print(f"\n=== Creating Siren: {siren_dict.get('name', 'Unnamed')} ===")
+                print(f"  CSV siren type: '{csv_type}'")
+                print(f"  Mapped to source file: '{source_file}'")
+                print(f"  Available types: {list(self.SIREN_TYPE_FILES.keys())}")
+
                 new_siren = Siren(
                     name=siren_dict.get('name', 'Unnamed'),
                     lat=siren_dict.get('lat', 0.0),
                     lng=siren_dict.get('lng', 0.0),
                     height_ft=siren_dict.get('height', 50.0),
                     source_level_file=source_file,
-                    siren_type=siren_dict.get('sirenType', 'Type A'),
+                    siren_type=csv_type,
                     num_samples=NUM_SAMPLES,
                     siren_id=siren_id
                 )
+                print(f"  Created siren with source_level_file: '{new_siren.source_level_file}'")
+                print(f"="*50)
+
                 self.siren_objects.append(new_siren)
                 print(f"Created new Siren object: {new_siren}")
             else:
@@ -779,7 +796,11 @@ class SirenAnalysisApp(QMainWindow):
             "relative_humidity_pct": float(self.humidity_input.text()),
             "atm_pressure_kpa": float(self.pressure_input.text()),
             "meteorological_factor": float(self.C0_input.text()),
-            'contour_mode': self.contour_mode
+            'contour_mode': self.contour_mode,
+            'acoustic_model': 'ISO9613',  
+            'contour_levels': [40, 50, 60, 70, 80, 90, 100, 110, 120],  
+            'metric': 'dBC',  
+            'output_dir': 'cached_contours'  # ADD THIS (optional - where to save files)
         }        
         # Store parameters as instance variables for later use
         self.calc_params = parameters
@@ -813,8 +834,8 @@ class SirenAnalysisApp(QMainWindow):
 
         if self.contour_mode in ['combined_max', 'combined_sum']:
             # Combined mode: use the combined_contour object to get the correct filepath
-            if self.combined_contour and hasattr(self.combined_contour, 'contour_file_path'):
-                combined_filename = self.combined_contour.contour_file_path
+            if self.combined_contour and hasattr(self.combined_contour, 'file_path'):
+                combined_filename = self.combined_contour.file_path
                 print(f"Looking for combined contour file: {combined_filename}")
                 if os.path.exists(combined_filename):
                     print(f"✅ Found combined contour file, loading...")
@@ -915,6 +936,15 @@ class SirenAnalysisApp(QMainWindow):
             # Use the smart importer
             import_data = self.csv_importer.import_csv_with_mapping(file_path)
             
+
+            # DEBUG: Check what the importer actually returned
+            if import_data:
+                print("\n=== CSV IMPORT DATA ===")
+                for i, siren in enumerate(import_data):
+                    if 'Siren - 44' in siren.get('name', ''):
+                        print(f"Row {i}: {siren.get('name')} → Type: {siren.get('sirenType')}")
+                print("="*50 + "\n")
+
             if import_data is None:
                 # User cancelled or error occurred
                 return
@@ -987,8 +1017,8 @@ class SirenAnalysisApp(QMainWindow):
             # Check if we're in combined mode
             if self.contour_mode in ['combined_max', 'combined_sum']:
                 # Combined mode: export the single combined contour
-                if self.combined_contour and hasattr(self.combined_contour, 'contour_file_path'):
-                    combined_geojson = self.combined_contour.contour_file_path
+                if self.combined_contour and hasattr(self.combined_contour, 'file_path'):
+                    combined_geojson = self.combined_contour.file_path
                 else:
                     QMessageBox.warning(self, "Export Error", "Combined contour not found or has no file path.")
                     return False                
@@ -1453,7 +1483,7 @@ class SirenAnalysisApp(QMainWindow):
             import geopandas as gpd
             
             # Validate prerequisites
-            if self.combined_contour is None or not hasattr(self.combined_contour, 'contour_file_path'):
+            if self.combined_contour is None or not hasattr(self.combined_contour, 'file_path'):
                 raise ValueError("Combined contour not generated")
             
             if not self.epz_boundary_path:
@@ -1497,7 +1527,7 @@ class SirenAnalysisApp(QMainWindow):
             # Step 3: Run FEMA analysis
             result = run_fema_compliance_from_gui(
                 census_gdf=census_gdf,
-                combined_contour_file=self.combined_contour.contour_file_path,
+                combined_contour_file=self.combined_contour.file_path,
                 epz_boundary_gdf=self.epz_boundary_gdf
             )
             
@@ -1512,9 +1542,12 @@ class SirenAnalysisApp(QMainWindow):
             
             # Store the result for export functionality
             self.fema_result = result
+            self.fema_overlay_visible = True
             
-            # Enable the export button
+            # Enable the export button and overlay toggle
             self.fema_export_button.setEnabled(True)
+            self.fema_overlay_checkbox.setChecked(True)
+            self.fema_overlay_checkbox.setEnabled(True)
             
             # Step 5: Update UI - success
             compliance_pct = result.compliance_rate * 100
@@ -1562,6 +1595,13 @@ class SirenAnalysisApp(QMainWindow):
         self._call_js_method('toggleEPZBoundary', is_visible)
         status = "shown" if is_visible else "hidden"
         self.update_status(f"EPZ boundary {status}")
+
+    def _toggle_fema_overlay_visibility(self, state):
+        from PyQt6.QtCore import Qt
+        is_visible = (state == Qt.CheckState.Checked.value)
+        self._call_js_method('toggleFEMAOverlay', 'combined_noncompliant', is_visible)
+        status = "shown" if is_visible else "hidden"
+        self.update_status(f"FEMA compliance overlay {status}")
     
     def _export_fema_data(self):
         """Exports FEMA compliance data files to a user-specified location."""
@@ -1752,7 +1792,8 @@ class SirenAnalysisApp(QMainWindow):
             "relative_humidity_pct": float(self.humidity_input.text()),
             "atm_pressure_kpa": float(self.pressure_input.text()),
             "meteorological_factor": float(self.C0_input.text()),
-            'contour_mode': self.contour_mode
+            'contour_mode': self.contour_mode,
+            'acoustic_model': 'ISO9613'
         }
         
         # Create the case data structure

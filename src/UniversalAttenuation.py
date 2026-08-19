@@ -13,7 +13,7 @@ Date: February 2026
 import numpy as np
 
 
-def calculate_divergence(paths, n_frequencies: int, ref_distance: float = 30.48) -> np.ndarray:
+def calculate_divergence(paths, n_frequencies: int, ref_distance: float = 100/3.2808) -> np.ndarray:
     """
     Calculate spherical spreading (divergence) attenuation.
     
