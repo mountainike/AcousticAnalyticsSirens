@@ -127,9 +127,13 @@ class StudyArea:
         self._init_impedance_raster(impedance_map)
         
         # Initialize foliage rasters if requested
-        if calcFoliage:
-            self._init_tree_canopy_raster()
-            self._init_tree_height_raster()
+        # TODO: Re-enable once tree canopy/height support is revisited. Disabled
+        # for all regions for now — MRLC has no tree-height layer for Puerto Rico
+        # at all, and PR tree canopy % (nlcd_tcc_PRUSVI_* series) isn't wired
+        # into NLCDFetcher yet.
+        # if calcFoliage:
+        #     self._init_tree_canopy_raster()
+        #     self._init_tree_height_raster()
         
         # Initialize census density GeoDataFrame if requested
         if calcCensus:

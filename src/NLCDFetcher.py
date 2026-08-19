@@ -35,24 +35,37 @@ class NLCDFetcher:
     - Multiple NLCD products: Land Cover, Tree Canopy, Tree Height
     """
     
-    # NLCD product configurations
+    # NLCD product configurations. 'layers' maps region -> MRLC coverage name;
+    # region is picked per-request from the requested bbox (see _get_region).
+    # Puerto Rico only has a 2001 land cover snapshot on MRLC (no newer update,
+    # and no tree canopy/height layers at all as of this writing).
     PRODUCTS = {
         'landcover': {
-            'layer': 'NLCD_2021_Land_Cover_L48',
+            'layers': {
+                'CONUS': 'NLCD_2021_Land_Cover_L48',
+                'PR': 'NLCD_2001_Land_Cover_PR'
+            },
             'description': 'Land Cover Classification',
             'nodata': 0
         },
         'tree_canopy': {
-            'layer': 'NLCD_2021_Tree_Canopy_L48',
+            'layers': {
+                'CONUS': 'NLCD_2021_Tree_Canopy_L48'
+            },
             'description': 'Tree Canopy Cover %',
             'nodata': 255
         },
         'tree_height': {
-            'layer': 'NLCD_2016_Tree_Canopy_Analytical_L48',
+            'layers': {
+                'CONUS': 'NLCD_2016_Tree_Canopy_Analytical_L48'
+            },
             'description': 'Tree Canopy Height (meters)',
             'nodata': 255
         }
     }
+
+    # Puerto Rico + surrounding islands (Vieques, Culebra), generous bounding box
+    PR_BOUNDS = {'west': -68.0, 'east': -65.0, 'south': 17.0, 'north': 19.0}
     
     def __init__(self, cache_dir='tiffFiles', max_workers=5):
         """
@@ -132,24 +145,46 @@ class NLCDFetcher:
             print(f"{'='*60}\n")
             return self._fetch_tiled(lower_left, upper_right, str(output_path), product)
     
+    def _get_region(self, lower_left, upper_right):
+        """
+        Determine which MRLC region a bbox falls in, based on its center point.
+
+        Returns:
+            str: 'PR' or 'CONUS'
+        """
+        center_lon = (lower_left[0] + upper_right[0]) / 2
+        center_lat = (lower_left[1] + upper_right[1]) / 2
+
+        b = self.PR_BOUNDS
+        if b['west'] <= center_lon <= b['east'] and b['south'] <= center_lat <= b['north']:
+            return 'PR'
+        return 'CONUS'
+
     def _fetch_single_tile(self, lower_left, upper_right, output_path, product):
         """
         Fetch a single tile from MRLC WCS service.
-        
+
         Args:
             lower_left: (lon, lat) tuple
             upper_right: (lon, lat) tuple
             output_path: Full path for output file
             product: NLCD product type
-        
+
         Returns:
             str: Path to downloaded file
         """
         west, south = lower_left
         east, north = upper_right
-        
+
         product_info = self.PRODUCTS[product]
-        
+        region = self._get_region(lower_left, upper_right)
+        if region not in product_info['layers']:
+            raise ValueError(
+                f"No MRLC '{product}' layer available for region '{region}'. "
+                f"Available regions: {list(product_info['layers'].keys())}"
+            )
+        layer_name = product_info['layers'][region]
+
         # Calculate required pixel dimensions for ~30m resolution
         avg_lat = (south + north) / 2
         meters_per_deg_lon = 111320 * np.cos(np.radians(avg_lat))
@@ -170,7 +205,7 @@ class NLCDFetcher:
             'SERVICE': 'WCS',
             'VERSION': '1.0.0',
             'REQUEST': 'GetCoverage',
-            'COVERAGE': product_info['layer'],
+            'COVERAGE': layer_name,
             'CRS': 'EPSG:4326',
             'BBOX': f"{west},{south},{east},{north}",
             'WIDTH': width_pixels,
