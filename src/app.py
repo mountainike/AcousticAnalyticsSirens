@@ -1,16 +1,18 @@
 import os
 import json
+import uuid
 import pandas as pd
 import geopandas as gpd
 import zipfile
 import re
+from shapely.ops import unary_union
 from csv_importer import SmartCSVImporter
 
 from PyQt6.QtWidgets import (
-    QApplication, QMainWindow, QDockWidget, QWidget, QVBoxLayout, 
-    QPushButton, QLabel, QLineEdit, QComboBox, QMessageBox, QFileDialog, 
+    QApplication, QMainWindow, QDockWidget, QWidget, QVBoxLayout,
+    QPushButton, QLabel, QLineEdit, QComboBox, QMessageBox, QFileDialog,
     QTabWidget, QFormLayout, QHBoxLayout, QMenu, QSpinBox, QDoubleSpinBox,
-    QGroupBox, QFrame, QCheckBox
+    QGroupBox, QFrame, QCheckBox, QDialog, QDialogButtonBox, QListWidget
 )
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -21,6 +23,9 @@ from bridge import WebChannelBridge # Import the communication bridge
 from SirenClass import Siren # Import the Siren class
 from siren_type_loader import load_siren_types_from_folder
 from SirenProgressDialog import run_siren_calculation_with_progress
+from AmbientNoiseClass import AmbientRegion
+from ContourLevelsDialog import ContourLevelsDialog
+import ContourColorScale
 
 import warnings
 warnings.filterwarnings('error') 
@@ -157,6 +162,36 @@ class SirenDetailsEditor(QWidget):
         else:
             self.setDisabled(True)
 
+# --- Dialog for naming/labeling an imported ambient noise region ---
+class AmbientRegionDialog(QDialog):
+    """Prompts for a name and ambient noise level (dBC) for an imported region."""
+
+    def __init__(self, parent=None, default_name=""):
+        super().__init__(parent)
+        self.setWindowTitle("Add Ambient Noise Region")
+
+        layout = QFormLayout(self)
+
+        self.name_input = QLineEdit(default_name)
+        layout.addRow("Name:", self.name_input)
+
+        self.db_input = QDoubleSpinBox()
+        self.db_input.setRange(0.0, 200.0)
+        self.db_input.setDecimals(1)
+        self.db_input.setSuffix(" dBC")
+        self.db_input.setValue(55.0)
+        layout.addRow("Ambient Level:", self.db_input)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def get_values(self):
+        """Returns (name, ambient_db) from the dialog's current input."""
+        return self.name_input.text().strip(), self.db_input.value()
+
+
 # --- Main Application Window ---
 class SirenAnalysisApp(QMainWindow):
     def __init__(self):
@@ -166,7 +201,9 @@ class SirenAnalysisApp(QMainWindow):
         
         self.siren_objects = []
         self.combined_contour = None  # Storage for combined contour object # Stores Siren class in a list
+        self.fema_contour = None  # Dedicated 60/70 dBC contour, independent of display levels
         self.siren_data = {} # Stores dictionary representations for JS sync
+        self.contour_levels_colors = list(ContourColorScale.TRAFFIC_LIGHT)  # [(level, hex_color), ...]
 
         # Load the available sirens from the appropriate folder
         self.SIREN_TYPES, self.SIREN_TYPE_FILES = load_siren_types_from_folder()
@@ -382,6 +419,16 @@ class SirenAnalysisApp(QMainWindow):
         calc_layout.addRow(separator)
         # --------------------------
 
+        contour_levels_button = QPushButton("Contour Levels...")
+        contour_levels_button.clicked.connect(self._open_contour_levels_dialog)
+        calc_layout.addRow(contour_levels_button)
+
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        calc_layout.addRow(separator)
+        # --------------------------
+
         # Add the calulation button, and center it in the dialog pane.
         calc_button = QPushButton("Run Calculation")
         calc_button.clicked.connect(self._launch_calculation)
@@ -499,13 +546,63 @@ class SirenAnalysisApp(QMainWindow):
         fema_layout.addStretch()
         
         tab_widget.addTab(fema_tab, "FEMA")
-        
+
         # Initialize FEMA state tracking
         self.epz_boundary_path = None
         self.epz_boundary_loaded = False
         self.epz_boundary_gdf = None
         self.combined_contour_displayed = False
-        
+
+        # --- Ambient Noise Tab ---
+        ambient_tab = QWidget()
+        ambient_layout = QVBoxLayout(ambient_tab)
+
+        ambient_title = QLabel("Ambient Noise Regions")
+        ambient_title.setStyleSheet("font-weight: bold; font-size: 14px;")
+        ambient_layout.addWidget(ambient_title)
+
+        ambient_description = QLabel(
+            "Import polygons representing the ambient noise level\n"
+            "(dBC) measured or assumed in a region. Used later to\n"
+            "check siren contours against local ambient noise."
+        )
+        ambient_description.setWordWrap(True)
+        ambient_description.setStyleSheet("padding: 10px; background-color: #f0f0f0; border-radius: 5px;")
+        ambient_layout.addWidget(ambient_description)
+
+        ambient_layout.addSpacing(10)
+
+        self.ambient_add_button = QPushButton("Add Ambient Region...")
+        self.ambient_add_button.clicked.connect(self._select_ambient_file)
+        ambient_layout.addWidget(self.ambient_add_button)
+
+        self.ambient_list_widget = QListWidget()
+        self.ambient_list_widget.setMinimumHeight(120)
+        ambient_layout.addWidget(self.ambient_list_widget)
+
+        self.ambient_remove_button = QPushButton("Remove Selected")
+        self.ambient_remove_button.setEnabled(False)
+        self.ambient_remove_button.clicked.connect(self._remove_ambient_region)
+        ambient_layout.addWidget(self.ambient_remove_button)
+
+        self.ambient_show_checkbox = QCheckBox("Show Ambient Regions on Map")
+        self.ambient_show_checkbox.setChecked(True)
+        self.ambient_show_checkbox.setEnabled(False)  # Disabled until a region is loaded
+        self.ambient_show_checkbox.stateChanged.connect(self._toggle_ambient_visibility)
+        ambient_layout.addWidget(self.ambient_show_checkbox)
+
+        self.ambient_status_label = QLabel("")
+        self.ambient_status_label.setWordWrap(True)
+        self.ambient_status_label.setStyleSheet("padding: 10px; color: #666;")
+        ambient_layout.addWidget(self.ambient_status_label)
+
+        ambient_layout.addStretch()
+
+        tab_widget.addTab(ambient_tab, "Ambient Noise")
+
+        # Initialize ambient noise state tracking
+        self.ambient_regions = []
+
         # Add the tab widget to the main layout
         layout.addWidget(tab_widget)
 
@@ -776,6 +873,13 @@ class SirenAnalysisApp(QMainWindow):
             self.update_status("No sirens on map")
             
     # --- Calculation and I/O Logic ---
+    def _open_contour_levels_dialog(self):
+        """Opens the dialog for editing contour (level, color) pairs."""
+        dialog = ContourLevelsDialog(self, levels_colors=self.contour_levels_colors)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.contour_levels_colors = dialog.get_values()
+            self.update_status(f"Contour levels updated ({len(self.contour_levels_colors)} levels)")
+
     def _launch_calculation(self):
         """Gathers data and launches the background calculation process with progress dialog."""
         if not self.siren_objects:
@@ -797,18 +901,19 @@ class SirenAnalysisApp(QMainWindow):
             "atm_pressure_kpa": float(self.pressure_input.text()),
             "meteorological_factor": float(self.C0_input.text()),
             'contour_mode': self.contour_mode,
-            'acoustic_model': 'ISO9613',  
-            'contour_levels': [40, 50, 60, 70, 80, 90, 100, 110, 120],  
-            'metric': 'dBC',  
+            'acoustic_model': 'ISO9613',
+            'contour_levels': [level for level, _ in self.contour_levels_colors],
+            'level_colors': dict(self.contour_levels_colors),
+            'metric': 'dBC',
             'output_dir': 'cached_contours'  # ADD THIS (optional - where to save files)
-        }        
+        }
         # Store parameters as instance variables for later use
         self.calc_params = parameters
         
         self.update_status(f"Starting calculation for {len(self.siren_objects)} sirens...")
         
         # Run calculation with progress dialog (BLOCKS until complete or cancelled)
-        success, self.combined_contour, self.study_area = run_siren_calculation_with_progress(
+        success, self.combined_contour, self.fema_contour, self.study_area = run_siren_calculation_with_progress(
             siren_list=self.siren_objects,
             parameters=parameters,
             parent_widget=self
@@ -1207,6 +1312,33 @@ class SirenAnalysisApp(QMainWindow):
         contour_mode_group.addAction(self.combined_sum_action)
         contour_types_menu.addAction(self.combined_sum_action)
 
+        # Create Base Map submenu
+        base_map_menu = settings_menu.addMenu("&Base Map")
+
+        base_map_group = QActionGroup(self)
+        base_map_group.setExclusive(True)
+
+        base_map_options = [
+            ("&Roadmap", "roadmap", True),
+            ("&Satellite", "satellite", False),
+            ("&Terrain", "terrain", False),
+        ]
+        self.base_map_actions = {}
+        for label, type_id, is_default in base_map_options:
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.setChecked(is_default)
+            action.setStatusTip(f"Switch base map to {label.replace('&', '')}")
+            action.triggered.connect(lambda checked, t=type_id: self._set_base_map_type(t))
+            base_map_group.addAction(action)
+            base_map_menu.addAction(action)
+            self.base_map_actions[type_id] = action
+
+    def _set_base_map_type(self, type_id):
+        """Switches the map's base layer (roadmap/satellite/terrain/OSM)."""
+        self._call_js_method('setBaseMapType', type_id)
+        self.update_status(f"Base map switched to: {type_id}")
+
     def _set_individual_contours_mode(self):
         """Sets contour display mode to Individual Contours."""
         self.contour_mode = 'individual'
@@ -1232,7 +1364,84 @@ class SirenAnalysisApp(QMainWindow):
         self._update_fema_button_state()
     
     # --- FEMA Compliance Methods ---
-    
+
+    def _load_vector_file(self, file_path, temp_kml_basename='extracted_boundary.kml'):
+        """
+        Loads a shapefile, GeoJSON, KML, or KMZ file into a GeoDataFrame.
+
+        Shared by any feature that imports a boundary/region polygon (EPZ,
+        ambient noise regions, etc.) so the KMZ/KML handling logic lives in
+        one place.
+
+        Args:
+            file_path: Path to the vector file to load
+            temp_kml_basename: Filename to use when extracting a KML from a KMZ archive
+
+        Returns:
+            geopandas.GeoDataFrame with the file's contents
+
+        Raises:
+            ValueError: If the file cannot be read or contains no features
+        """
+        if file_path.lower().endswith('.kmz'):
+            print("\n=== Loading KMZ file ===")
+
+            # Get path to helper_files directory
+            src_dir = os.path.dirname(os.path.abspath(__file__))
+            parent_dir = os.path.dirname(src_dir)
+            helper_dir = os.path.join(parent_dir, 'helper_files')
+            os.makedirs(helper_dir, exist_ok=True)
+
+            # Extract KML from KMZ (which is a zip file)
+            print(f"Extracting KML from KMZ: {file_path}")
+            with zipfile.ZipFile(file_path, 'r') as kmz:
+                # List all files in the archive
+                print(f"  Files in KMZ: {kmz.namelist()}")
+
+                # KMZ files typically contain a doc.kml file
+                kml_files = [name for name in kmz.namelist() if name.lower().endswith('.kml')]
+
+                if not kml_files:
+                    raise ValueError("No KML file found in KMZ archive")
+
+                # Extract the first KML file
+                kml_file = kml_files[0]
+                print(f"  Extracting: {kml_file}")
+                temp_kml_path = os.path.join(helper_dir, temp_kml_basename)
+
+                with open(temp_kml_path, 'wb') as f:  # Write as binary
+                    f.write(kmz.read(kml_file))
+
+            print(f"  KML extracted to: {temp_kml_path}")
+
+            # Try to read the KML file
+            gdf = self._read_kml_file(temp_kml_path)
+
+            # Clean up temp file after reading
+            try:
+                os.unlink(temp_kml_path)
+            except:
+                pass  # Don't fail if cleanup fails
+
+        elif file_path.lower().endswith('.kml'):
+            print("\n=== Loading KML file ===")
+            gdf = self._read_kml_file(file_path)
+
+        else:
+            # Handle regular files (shapefile, geojson)
+            print(f"\n=== Loading {file_path} ===")
+            gdf = gpd.read_file(file_path)
+
+        # Validate that we got some data
+        if gdf is None or len(gdf) == 0:
+            raise ValueError("File loaded but contains no features")
+
+        print(f"✅ Loaded {len(gdf)} feature(s)")
+        print(f"   CRS: {gdf.crs}")
+        print(f"   Bounds: {gdf.total_bounds}")
+
+        return gdf
+
     def _select_epz_file(self):
         """Opens file dialog to select EPZ boundary file (shapefile, geojson, or KMZ)."""
         file_path, _ = QFileDialog.getOpenFileName(
@@ -1244,65 +1453,8 @@ class SirenAnalysisApp(QMainWindow):
         
         if file_path:
             try:
-                # Handle KMZ files (compressed KML)
-                if file_path.lower().endswith('.kmz'):
-                    print("\n=== Loading KMZ file ===")
-                    import zipfile
-                    
-                    # Get path to helper_files directory
-                    src_dir = os.path.dirname(os.path.abspath(__file__))
-                    parent_dir = os.path.dirname(src_dir)
-                    helper_dir = os.path.join(parent_dir, 'helper_files')
-                    os.makedirs(helper_dir, exist_ok=True)
-                    
-                    # Extract KML from KMZ (which is a zip file)
-                    print(f"Extracting KML from KMZ: {file_path}")
-                    with zipfile.ZipFile(file_path, 'r') as kmz:
-                        # List all files in the archive
-                        print(f"  Files in KMZ: {kmz.namelist()}")
-                        
-                        # KMZ files typically contain a doc.kml file
-                        kml_files = [name for name in kmz.namelist() if name.lower().endswith('.kml')]
-                        
-                        if not kml_files:
-                            raise ValueError("No KML file found in KMZ archive")
-                        
-                        # Extract the first KML file
-                        kml_file = kml_files[0]
-                        print(f"  Extracting: {kml_file}")
-                        temp_kml_path = os.path.join(helper_dir, 'extracted_epz_boundary.kml')
-                        
-                        with open(temp_kml_path, 'wb') as f:  # Write as binary
-                            f.write(kmz.read(kml_file))
-                    
-                    print(f"  KML extracted to: {temp_kml_path}")
-                    
-                    # Try to read the KML file
-                    gdf = self._read_kml_file(temp_kml_path)
-                    
-                    # Clean up temp file after reading
-                    try:
-                        os.unlink(temp_kml_path)
-                    except:
-                        pass  # Don't fail if cleanup fails
-                    
-                elif file_path.lower().endswith('.kml'):
-                    print("\n=== Loading KML file ===")
-                    gdf = self._read_kml_file(file_path)
-                    
-                else:
-                    # Handle regular files (shapefile, geojson)
-                    print(f"\n=== Loading {file_path} ===")
-                    gdf = gpd.read_file(file_path)
-                
-                # Validate that we got some data
-                if gdf is None or len(gdf) == 0:
-                    raise ValueError("File loaded but contains no features")
-                
-                print(f"✅ Loaded {len(gdf)} feature(s)")
-                print(f"   CRS: {gdf.crs}")
-                print(f"   Bounds: {gdf.total_bounds}")
-                
+                gdf = self._load_vector_file(file_path, temp_kml_basename='extracted_epz_boundary.kml')
+
                 # Convert to GeoJSON for display
                 geojson_str = gdf.to_json()
                 
@@ -1466,9 +1618,92 @@ class SirenAnalysisApp(QMainWindow):
         # Create GeoDataFrame
         gdf = gpd.GeoDataFrame(properties, geometry=geometries, crs='EPSG:4326')
         print(f"    Created GeoDataFrame with {len(gdf)} feature(s)")
-        
+
         return gdf
-    
+
+    # --- Ambient Noise Region Methods ---
+
+    def _select_ambient_file(self):
+        """Opens file dialog to import an ambient noise region (shapefile, geojson, KML, or KMZ)."""
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Ambient Noise Region File",
+            "",
+            "Shapefiles (*.shp);;GeoJSON Files (*.geojson *.json);;KML/KMZ Files (*.kml *.kmz);;All Files (*)"
+        )
+
+        if not file_path:
+            return
+
+        try:
+            gdf = self._load_vector_file(file_path, temp_kml_basename='extracted_ambient_region.kml')
+
+            # Union all features in the file into a single region geometry
+            geometry = unary_union(gdf.geometry.tolist())
+
+            default_name = os.path.splitext(os.path.basename(file_path))[0]
+            dialog = AmbientRegionDialog(self, default_name=default_name)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+
+            name, ambient_db = dialog.get_values()
+            if not name:
+                name = default_name
+
+            region = AmbientRegion(
+                id=uuid.uuid4().hex,
+                name=name,
+                ambient_db=ambient_db,
+                source_file=file_path,
+                geometry=geometry
+            )
+            self.ambient_regions.append(region)
+
+            geojson_str = gpd.GeoSeries([geometry], crs='EPSG:4326').to_json()
+            self._call_js_method('displayAmbientRegion', region.id, geojson_str, region.name, region.ambient_db)
+
+            self.ambient_list_widget.addItem(f"{region.name} — {region.ambient_db:g} dBC")
+            self.ambient_remove_button.setEnabled(True)
+            self.ambient_show_checkbox.setEnabled(True)
+            self.ambient_show_checkbox.setChecked(True)
+
+            self.ambient_status_label.setText(f"Loaded ambient region: {region.name}")
+            self.ambient_status_label.setStyleSheet("padding: 10px; color: green;")
+            self.update_status(f"Loaded ambient noise region: {region.name}")
+
+        except Exception as e:
+            error_msg = f"Failed to load ambient noise region file:\n{str(e)}"
+            print(f"\n❌ Error: {error_msg}")
+            import traceback
+            traceback.print_exc()
+
+            QMessageBox.critical(self, "Error", error_msg)
+            self.ambient_status_label.setText(f"Error loading file: {str(e)}")
+            self.ambient_status_label.setStyleSheet("padding: 10px; color: red;")
+
+    def _remove_ambient_region(self):
+        """Removes the selected ambient noise region from the list and the map."""
+        row = self.ambient_list_widget.currentRow()
+        if row < 0 or row >= len(self.ambient_regions):
+            return
+
+        region = self.ambient_regions.pop(row)
+        self.ambient_list_widget.takeItem(row)
+
+        self._call_js_method('removeAmbientRegion', region.id)
+
+        self.ambient_status_label.setText(f"Removed ambient region: {region.name}")
+        self.ambient_status_label.setStyleSheet("padding: 10px; color: #666;")
+
+        if not self.ambient_regions:
+            self.ambient_remove_button.setEnabled(False)
+            self.ambient_show_checkbox.setEnabled(False)
+
+    def _toggle_ambient_visibility(self, state):
+        """Toggles visibility of all ambient noise regions on the map."""
+        is_visible = (state == Qt.CheckState.Checked.value)
+        self._call_js_method('toggleAllAmbientRegions', is_visible)
+
     def _calculate_fema_compliance(self):
         """Calculates FEMA compliance for the EPZ boundary using vector analysis."""
         try:
@@ -1483,8 +1718,8 @@ class SirenAnalysisApp(QMainWindow):
             import geopandas as gpd
             
             # Validate prerequisites
-            if self.combined_contour is None or not hasattr(self.combined_contour, 'file_path'):
-                raise ValueError("Combined contour not generated")
+            if self.fema_contour is None or not hasattr(self.fema_contour, 'file_path'):
+                raise ValueError("FEMA contour (60/70 dBC) not generated")
             
             if not self.epz_boundary_path:
                 raise ValueError("EPZ boundary not loaded")
@@ -1527,7 +1762,7 @@ class SirenAnalysisApp(QMainWindow):
             # Step 3: Run FEMA analysis
             result = run_fema_compliance_from_gui(
                 census_gdf=census_gdf,
-                combined_contour_file=self.combined_contour.file_path,
+                combined_contour_file=self.fema_contour.file_path,
                 epz_boundary_gdf=self.epz_boundary_gdf
             )
             

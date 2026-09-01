@@ -363,20 +363,21 @@ function updateContourControlTree(sirenContourData) {
             margin-top: 5px;
         `;
         siren.levels.reverse();
-        
+
         // Create checkbox for each level
-        siren.levels.forEach(function(level) {
+        siren.levels.forEach(function(entry) {
+            const level = entry.level;
+            const color = entry.color;
+
             const levelDiv = document.createElement('div');
             levelDiv.style.marginBottom = '3px';
-            
+
             const levelCheckbox = document.createElement('input');
             levelCheckbox.type = 'checkbox';
             levelCheckbox.id = `contour-${siren.sirenId}-${level}`;
             levelCheckbox.checked = true; // Default to visible
             levelCheckbox.style.marginRight = '8px';
-            
-            // Get color for this level
-            const color = getColorForLevel(level);
+
             const colorBox = document.createElement('span');
             colorBox.style.cssText = `
                 display: inline-block;
@@ -490,21 +491,6 @@ function toggleContourVisibility(sirenId, level, isVisible) {
             sirenCheckbox.indeterminate = true;
         }
     }
-}
-
-/**
- * Gets the color for a given dB level (matches map styling)
- */
-function getColorForLevel(level) {
-    if (level >= 120) return '#8B0000';
-    if (level >= 100) return '#FF0000';
-    if (level >= 90) return '#FF4500';
-    if (level >= 80) return '#FFA500';
-    if (level >= 70) return '#FFD700';
-    if (level >= 60) return '#FFFF00';
-    if (level >= 50) return '#00FF00';
-    if (level >= 40) return '#00CED1';
-    return '#0000FF';
 }
 
 /**

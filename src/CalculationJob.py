@@ -134,6 +134,7 @@ class CalculationJob:
         self.siren_list = siren_list
         self.parameters = parameters
         self.combined_contour = None
+        self.fema_contour = None
         self.metadata_file = None
         self.receivers = None
 
@@ -297,6 +298,7 @@ class CalculationJob:
         
         mode = self.parameters.get('contour_mode', 'individual')
         contour_levels = self.parameters.get('contour_levels', [60, 70, 80, 90, 100])
+        level_colors = self.parameters.get('level_colors')
         metric = self.parameters.get('metric', 'dBC')
         output_dir = self.parameters.get('output_dir', 'contours')
         
@@ -332,7 +334,8 @@ class CalculationJob:
                     metric=metric,
                     siren_id=siren.id,
                     siren_name=siren.name,
-                    contour_type='individual'
+                    contour_type='individual',
+                    level_colors=level_colors
                 )
                 
                 siren.contour_file_path = output_path
@@ -349,7 +352,7 @@ class CalculationJob:
                 return
             
             output_path = os.path.join(output_dir, f"combined_{metric}.geojson")
-            
+
             self.combined_contour = create_contour(
                 receivers=grid_receivers,
                 output_path=output_path,
@@ -357,10 +360,29 @@ class CalculationJob:
                 metric=metric,
                 siren_id=None,
                 siren_name="Combined",
+                contour_type=mode,
+                level_colors=level_colors
+            )
+
+            print(f"  ✓ Combined: {self.combined_contour.num_features} features → {output_path}")
+
+            # FEMA compliance requires exactly 60/70 dBC regardless of what the
+            # user chose to display, so it always gets its own dedicated
+            # contour generated from the same receiver grid - see
+            # FEMA_vector_analysis.py's load_acoustic_contour_from_geojson().
+            fema_output_path = os.path.join(output_dir, f"combined_fema_{metric}.geojson")
+
+            self.fema_contour = create_contour(
+                receivers=grid_receivers,
+                output_path=fema_output_path,
+                contour_levels=[60.0, 70.0],
+                metric=metric,
+                siren_id=None,
+                siren_name="FEMA",
                 contour_type=mode
             )
-            
-            print(f"  ✓ Combined: {self.combined_contour.num_features} features → {output_path}")
+
+            print(f"  ✓ FEMA (60/70 dBC): {self.fema_contour.num_features} features → {fema_output_path}")
 
     # =========================================================================
     # INDIVIDUAL MODE

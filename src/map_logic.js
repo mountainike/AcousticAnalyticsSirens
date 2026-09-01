@@ -30,6 +30,7 @@ let pyqtBridge = null; // Python communication bridge object (QWebChannel)
 let activeMarkerId = null; // ID of the marker currently being moved or edited
 let activeSirenId = null; // ID of the currently selected/active siren
 let epzBoundaryLayer = null; // Stores the EPZ boundary data layer
+window.ambientRegionLayers = {}; // Maps ambient region id -> { polygon, infoWindow }
 
 // Constants used for siren categorization in the properties dialog
 let SIREN_TYPES = ['Type A', 'Type B', 'Type C', 'Type D']; // Default fallback
@@ -54,7 +55,7 @@ function initMap() {
         disableDefaultUI: true,
         mapId: "SIREN_ANALYSIS_MAP" // Required for AdvancedMarkerElement
     });
-    
+
     // Add mousemove listener to update coordinates display
     map.addListener('mousemove', (event) => {
         const lat = event.latLng.lat().toFixed(6);
@@ -67,6 +68,94 @@ function initMap() {
 
     // Setup initial event listener for placing a new siren
     map.addListener('rightclick', handleMapRightClick);
+
+    setupLocationSearch();
+}
+
+/**
+ * Switches the map's base layer.
+ * @param {string} typeId - One of 'roadmap', 'satellite', or 'terrain'
+ */
+function setBaseMapType(typeId) {
+    if (!map) {
+        console.error("Map not initialized");
+        return;
+    }
+    map.setMapTypeId(typeId);
+    console.log("Base map switched to:", typeId);
+}
+
+/**
+ * Wires up the location search box: Enter key triggers a search.
+ */
+function setupLocationSearch() {
+    const input = document.getElementById('location-search-box');
+    if (!input) {
+        console.error("Location search box not found in DOM");
+        return;
+    }
+    input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+            performLocationSearch(input.value);
+        }
+    });
+}
+
+/**
+ * Moves the map to a searched location. Tries lat/lon coordinates first
+ * (e.g. "35.595, -82.551"), then falls back to a Places (New) text search
+ * for addresses, place names, and regions (e.g. "Puerto Rico").
+ * @param {string} query - The raw search box text
+ */
+async function performLocationSearch(query) {
+    const input = document.getElementById('location-search-box');
+    query = (query || '').trim();
+    if (!query) {
+        return;
+    }
+
+    input.classList.remove('search-error');
+
+    // Try lat/lon coordinates first: "35.595, -82.551" or "35.595 -82.551"
+    const coordMatch = query.match(/^\s*(-?\d+(\.\d+)?)\s*[,\s]\s*(-?\d+(\.\d+)?)\s*$/);
+    if (coordMatch) {
+        const lat = parseFloat(coordMatch[1]);
+        const lng = parseFloat(coordMatch[3]);
+        if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+            map.setCenter({ lat: lat, lng: lng });
+            map.setZoom(14);
+            console.log(`Search: moved to coordinates ${lat}, ${lng}`);
+            return;
+        }
+    }
+
+    // Fall back to Places API (New) text search for addresses/place names/regions
+    try {
+        const { Place } = google.maps.places;
+        const request = {
+            textQuery: query,
+            fields: ['location', 'viewport', 'displayName']
+        };
+        const { places } = await Place.searchByText(request);
+
+        if (!places || places.length === 0) {
+            console.warn('Search: no results found for', query);
+            input.classList.add('search-error');
+            return;
+        }
+
+        const place = places[0];
+        if (place.viewport) {
+            map.fitBounds(place.viewport);
+        } else if (place.location) {
+            map.setCenter(place.location);
+            map.setZoom(14);
+        }
+        console.log(`Search: moved to "${place.displayName}" for query "${query}"`);
+    } catch (e) {
+        console.error('Search failed:', e);
+        input.classList.add('search-error');
+    }
 }
 
 /**
@@ -530,7 +619,11 @@ function syncSirenListWithPython() {
 
 // --- 4. DATA VISUALIZATION (Called by Python to show results) ---
 
-let contourLayers = [];  // Array of {sirenId, level, layer}
+let contourLayers = [];  // Array of {sirenId, level, color, layer}
+
+// Used only when a feature has no COLOR property (e.g. contours generated
+// without level_colors, such as the FEMA-only file, if ever displayed).
+const FALLBACK_CONTOUR_COLOR = '#808080';
 
 /**
  * Enhanced displayContours function with improved rendering
@@ -553,9 +646,9 @@ function displayContours(geojsonString, sirenId, sirenName) {
         
         // Group features by Z_LEVEL.
         // Parse to Number immediately — GeoJSON properties arrive as strings,
-        // so grouping on the raw string value causes getColorForLevel() to
-        // receive a string and produce wrong colors, and any null/undefined
-        // Z_LEVEL becomes NaN which shows as "NaN dBC" in the dialog.
+        // so grouping/sorting on the raw string value breaks numeric ordering,
+        // and any null/undefined Z_LEVEL becomes NaN which shows as "NaN dBC"
+        // in the dialog.
         const featuresByLevel = {};
         geojson.features.forEach(function(feature) {
             const rawLevel = feature.properties.Z_LEVEL;
@@ -583,8 +676,10 @@ function displayContours(geojsonString, sirenId, sirenName) {
                 features: featuresByLevel[level]
             });
             
-            // Set styling BEFORE attaching to map
-            const color = getColorForLevel(levelNum);
+            // Set styling BEFORE attaching to map.
+            // Color comes from the GeoJSON itself (embedded by ContourLogic.py
+            // from the level/color pairs the user chose), not recomputed here.
+            const color = featuresByLevel[level][0].properties.COLOR || FALLBACK_CONTOUR_COLOR;
             dataLayer.setStyle({
                 fillColor: color,
                 strokeWeight: 1,
@@ -593,15 +688,16 @@ function displayContours(geojsonString, sirenId, sirenName) {
                 strokeOpacity: 0.5,
                 zIndex: Math.round(levelNum)
             });
-            
+
             // Attach to map immediately
             dataLayer.setMap(map);
-            
+
             // Store with metadata
             contourLayers.push({
                 sirenId: sirenId,
                 sirenName: sirenName,
                 level: levelNum,
+                color: color,
                 layer: dataLayer,
                 visible: true
             });
@@ -637,21 +733,6 @@ function displayContours(geojsonString, sirenId, sirenName) {
 }
 
 /**
- * Helper function to get color for a dB level (moved outside displayContours)
- */
-function getColorForLevel(level) {
-    if (level >= 120) return '#8B0000';
-    if (level >= 100) return '#FF0000';
-    if (level >= 90) return '#FF4500';
-    if (level >= 80) return '#FFA500';
-    if (level >= 70) return '#FFD700';
-    if (level >= 60) return '#FFFF00';
-    if (level >= 50) return '#00FF00';
-    if (level >= 40) return '#00CED1';
-    return '#0000FF';
-}
-
-/**
  * Updates the contour control dialog with current contour data
  */
 function updateContourControls() {
@@ -668,15 +749,15 @@ function updateContourControls() {
         }
         
         const siren = sirenMap.get(layerInfo.sirenId);
-        if (!siren.levels.includes(layerInfo.level)) {
-            siren.levels.push(layerInfo.level);
+        if (!siren.levels.some(entry => entry.level === layerInfo.level)) {
+            siren.levels.push({ level: layerInfo.level, color: layerInfo.color || FALLBACK_CONTOUR_COLOR });
         }
     });
-    
+
     // Convert Map to Array and sort levels
     const sirenContourData = Array.from(sirenMap.values());
     sirenContourData.forEach(function(siren) {
-        siren.levels.sort((a, b) => a - b); // Sort levels ascending
+        siren.levels.sort((a, b) => a.level - b.level); // Sort levels ascending
     });
     
     console.log('Updating contour controls with data:', sirenContourData);
@@ -811,6 +892,7 @@ function renderCombinedContoursMax() {
                     geometry: geometry.toGeoJson ? geometry.toGeoJson() : geometry,
                     properties: {
                         Z_LEVEL: level,
+                        COLOR: layerInfo.color,
                         mode: 'combined_max'
                     }
                 });
@@ -831,8 +913,8 @@ function renderCombinedContoursMax() {
             features: featuresByLevel[level]
         });
         
-        // Set styling
-        const color = getColorForLevel(levelNum);
+        // Set styling - color comes from the source features (see above)
+        const color = featuresByLevel[level][0].properties.COLOR || FALLBACK_CONTOUR_COLOR;
         combinedLayer.setStyle({
             fillColor: color,
             strokeWeight: 1,
@@ -881,7 +963,7 @@ function renderCombinedContoursSum() {
     // Show all visible layers with slightly different opacity to indicate combination
     contourLayers.forEach(layerInfo => {
         if (layerInfo.visible) {
-            const color = getColorForLevel(layerInfo.level);
+            const color = layerInfo.color || FALLBACK_CONTOUR_COLOR;
             layerInfo.layer.setStyle({
                 fillColor: color,
                 strokeWeight: 1,
@@ -1268,8 +1350,120 @@ function displayEPZBoundary(geojsonStr) {
         epzBoundaryLayer = window.epzBoundaryPolygon;
         
         console.log("EPZ boundary displayed successfully (as Polygon)");
-        
+
     } catch (e) {
         console.error("Error displaying EPZ boundary:", e);
     }
+}
+
+/**
+ * Displays an ambient noise region on the map.
+ * @param {string} id - Unique id for this region
+ * @param {string} geojsonStr - GeoJSON string containing the region geometry
+ * @param {string} name - Region name
+ * @param {number} dbValue - Ambient noise level (dBC)
+ */
+function displayAmbientRegion(id, geojsonStr, name, dbValue) {
+    if (!map) {
+        console.error("Map not initialized");
+        return;
+    }
+
+    try {
+        const geojsonData = JSON.parse(geojsonStr);
+
+        if (!geojsonData.features || geojsonData.features.length === 0) {
+            console.error("No features in ambient region GeoJSON");
+            return;
+        }
+
+        const geometry = geojsonData.features[0].geometry;
+
+        let paths = [];
+        if (geometry.type === 'Polygon') {
+            paths = geometry.coordinates[0].map(coord => ({
+                lat: coord[1],
+                lng: coord[0]
+            }));
+        } else if (geometry.type === 'MultiPolygon') {
+            paths = geometry.coordinates[0][0].map(coord => ({
+                lat: coord[1],
+                lng: coord[0]
+            }));
+        }
+
+        if (paths.length === 0) {
+            console.error("Could not extract coordinates from ambient region geometry");
+            return;
+        }
+
+        const polygon = new google.maps.Polygon({
+            paths: paths,
+            strokeColor: '#6A0DAD',     // Purple border
+            strokeWeight: 3,
+            strokeOpacity: 0.8,
+            fillColor: '#9B59B6',       // Purple fill
+            fillOpacity: 0.2,
+            clickable: true,
+            zIndex: 900,
+            map: map
+        });
+
+        const infoWindow = new google.maps.InfoWindow({
+            content: `<strong>${name}</strong><br>Ambient Level: ${dbValue} dBC`
+        });
+
+        polygon.addListener('click', (event) => {
+            infoWindow.setPosition(event.latLng);
+            infoWindow.open(map);
+        });
+
+        window.ambientRegionLayers[id] = { polygon: polygon, infoWindow: infoWindow };
+
+        console.log(`Ambient region "${name}" displayed successfully`);
+
+    } catch (e) {
+        console.error("Error displaying ambient region:", e);
+    }
+}
+
+/**
+ * Removes an ambient noise region from the map.
+ * @param {string} id - Region id to remove
+ */
+function removeAmbientRegion(id) {
+    const entry = window.ambientRegionLayers[id];
+    if (!entry) {
+        console.warn("No ambient region found with id:", id);
+        return;
+    }
+
+    entry.polygon.setMap(null);
+    entry.infoWindow.close();
+    delete window.ambientRegionLayers[id];
+
+    console.log("Ambient region removed:", id);
+}
+
+/**
+ * Toggle visibility of all ambient noise regions.
+ * Called from Python when the ambient regions checkbox is toggled.
+ */
+function toggleAllAmbientRegions(isVisible) {
+    if (!map) {
+        console.error("Map not initialized");
+        return;
+    }
+
+    const ids = Object.keys(window.ambientRegionLayers);
+    if (ids.length === 0) {
+        console.warn("No ambient regions loaded to toggle");
+        return;
+    }
+
+    ids.forEach(id => {
+        window.ambientRegionLayers[id].polygon.setMap(isVisible ? map : null);
+    });
+
+    console.log("Ambient regions visibility set to:", isVisible);
 }

@@ -27,6 +27,7 @@ class CalculationWorker(QThread):
 
         # Result storage
         self.combined_contour = None
+        self.fema_contour = None
         self.study_area = None
         self.metadata_file = None
 
@@ -43,6 +44,7 @@ class CalculationWorker(QThread):
             # Collect results
             self.study_area = job.study_area
             self.combined_contour = job.combined_contour
+            self.fema_contour = job.fema_contour
             self.metadata_file = job.metadata_file
 
             self.progress_signals.calculation_complete.emit(True, "")
@@ -85,6 +87,7 @@ class SirenProgressDialog(QDialog):
 
         # Result storage
         self.combined_contour = None
+        self.fema_contour = None
         self.study_area = None
         self.metadata_file = None
 
@@ -186,6 +189,7 @@ class SirenProgressDialog(QDialog):
 
         # Capture results
         self.combined_contour = self.worker.combined_contour
+        self.fema_contour = self.worker.fema_contour
         self.study_area = self.worker.study_area
         self.metadata_file = self.worker.metadata_file
 
@@ -239,9 +243,9 @@ class SirenProgressDialog(QDialog):
         Return the calculation result.
 
         Returns:
-            tuple: (success, combined_contour, study_area)
+            tuple: (success, combined_contour, fema_contour, study_area)
         """
-        return self.calculation_successful, self.combined_contour, self.study_area
+        return self.calculation_successful, self.combined_contour, self.fema_contour, self.study_area
 
 
 # -----------------------------------------------------------------------------
@@ -258,7 +262,7 @@ def run_siren_calculation_with_progress(siren_list, parameters, parent_widget=No
         parent_widget: Parent Qt widget (optional)
 
     Returns:
-        tuple: (success, combined_contour, study_area)
+        tuple: (success, combined_contour, fema_contour, study_area)
     """
     dialog = SirenProgressDialog(siren_list, parameters, parent_widget)
     dialog.exec()

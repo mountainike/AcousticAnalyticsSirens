@@ -130,6 +130,7 @@ cached_contours/
 *.grib2
 *.dll
 *.exe
+*.lib
 *.grib
 *.grib2
 
@@ -143,3 +144,6 @@ __pycache__/
 # IDE
 .vscode/
 .idea/
+
+# Third-party vendor source - reference only, never committed
+fortran/nord2000_driver/vendor/reference_source/

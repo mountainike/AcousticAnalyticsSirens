@@ -31,7 +31,25 @@
             z-index: 1000;
             border: 1px solid #ccc;
         }
-        
+        #location-search-box {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 320px;
+            padding: 8px 12px;
+            font-family: Arial, sans-serif;
+            font-size: 14px;
+            border-radius: 3px;
+            border: 1px solid #ccc;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+            z-index: 1000;
+        }
+        #location-search-box.search-error {
+            border: 1px solid #cc0000;
+            box-shadow: 0 0 4px rgba(204,0,0,0.6);
+        }
+
     </style>
     <!-- 
         The Google Maps API script now includes the 'marker' library for AdvancedMarkerElement
@@ -41,6 +59,7 @@
 </head>
 <body>
     <div id="map"></div>
+    <input id="location-search-box" type="text" placeholder="Search: address, place name, or lat, lon" />
     <div id="coordinates-display">Lat: --.------, Lng: ---.------</div>
     <!-- 
         The QWebChannel script is required to enable communication between

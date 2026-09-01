@@ -30,7 +30,8 @@ def generate_contour_from_receivers(
     contour_levels: List[float],
     metric: str = 'dBC',
     resolution_m: float = 20.0,
-    buffer_m: float = 100.0
+    buffer_m: float = 100.0,
+    level_colors: Dict[float, str] = None
 ) -> List[Dict[str, Any]]:
     """
     Generate acoustic contours from a list of Receiver objects.
@@ -45,7 +46,10 @@ def generate_contour_from_receivers(
         metric: 'dBC' or 'dBA' - which result to contour
         resolution_m: Grid spacing for interpolation (default 20m)
         buffer_m: Extra padding around data extent (default 100m)
-    
+        level_colors: Optional {level: hex_color} mapping. When provided, each
+            feature's properties include a 'COLOR' value for the map to render
+            directly instead of recomputing a color from the level.
+
     Returns:
         List of GeoJSON-compatible feature dictionaries with geometry and properties
     
@@ -101,7 +105,8 @@ def generate_contour_from_receivers(
         grid_y=utm_grid_y,
         grid_z=interpolated_z,
         levels=contour_levels,
-        utm_crs=utm_crs
+        utm_crs=utm_crs,
+        level_colors=level_colors
     )
     
     # 4. Write to GeoJSON
@@ -203,7 +208,8 @@ def _generate_contour_polygons(
     grid_y: np.ndarray,
     grid_z: np.ndarray,
     levels: List[float],
-    utm_crs: CRS
+    utm_crs: CRS,
+    level_colors: Dict[float, str] = None
 ) -> List[Dict[str, Any]]:
     """
     Generate filled contour polygons from interpolated grid.
@@ -322,15 +328,19 @@ def _generate_contour_polygons(
             
             # Transform to WGS84
             polygon_wgs84 = transform(transformer.transform, merged_utm)
-            
+
+            properties = {
+                'LEVEL_DB': float(level),
+                'Z_LEVEL':  float(level),
+                'AREA_M2':  round(area_m2, 2),
+                'AREA_ACRES': round(area_acres, 2)
+            }
+            if level_colors is not None and level in level_colors:
+                properties['COLOR'] = level_colors[level]
+
             features.append({
                 'geometry': polygon_wgs84,
-                'properties': {
-                    'LEVEL_DB': float(level),
-                    'Z_LEVEL':  float(level),
-                    'AREA_M2':  round(area_m2, 2),
-                    'AREA_ACRES': round(area_acres, 2)
-                }
+                'properties': properties
             })
     
     return features
@@ -445,7 +455,8 @@ def create_contour(
     siren_id: str = None,
     siren_name: str = None,
     contour_type: str = 'individual',
-    resolution_m: float = 20.0
+    resolution_m: float = 20.0,
+    level_colors: Dict[float, str] = None
 ) -> Contour:
     """
     Generate contour and return Contour object with metadata.
@@ -485,7 +496,8 @@ def create_contour(
         output_path=output_path,
         contour_levels=contour_levels,
         metric=metric,
-        resolution_m=resolution_m
+        resolution_m=resolution_m,
+        level_colors=level_colors
     )
     
     # Create and return Contour object
