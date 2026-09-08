@@ -9,6 +9,56 @@
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": true
+    },
+    {
+      "name": "Debug Nord2000 Driver (sample deck)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}\\bin\\nord2000_driver.exe",
+      "args": ["${workspaceFolder}\\fortran\\nord2000_driver\\sample_input\\deck.nml"],
+      "cwd": "${workspaceFolder}\\fortran\\nord2000_driver\\sample_input",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "Debug Nord2000 Driver (case C - nfreq=3, clean)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}\\bin\\nord2000_driver.exe",
+      "args": ["${workspaceFolder}\\fortran\\nord2000_driver\\sample_input\\deck_case_c_nfreq3.nml"],
+      "cwd": "${workspaceFolder}\\fortran\\nord2000_driver\\sample_input",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "Debug Nord2000 Driver (case C - nfreq=4, edge - 1 band NaN)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}\\bin\\nord2000_driver.exe",
+      "args": ["${workspaceFolder}\\fortran\\nord2000_driver\\sample_input\\deck_case_c_nfreq4.nml"],
+      "cwd": "${workspaceFolder}\\fortran\\nord2000_driver\\sample_input",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "Debug Nord2000 Driver (case C - nfreq=5, fully broken)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}\\bin\\nord2000_driver.exe",
+      "args": ["${workspaceFolder}\\fortran\\nord2000_driver\\sample_input\\deck_case_c_nfreq5.nml"],
+      "cwd": "${workspaceFolder}\\fortran\\nord2000_driver\\sample_input",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "Debug Nord2000 Driver (case C - nfreq=22, real siren case)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}\\bin\\nord2000_driver.exe",
+      "args": ["${workspaceFolder}\\fortran\\nord2000_driver\\sample_input\\deck_case_c_nfreq22.nml"],
+      "cwd": "${workspaceFolder}\\fortran\\nord2000_driver\\sample_input",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
     }
   ]
 }

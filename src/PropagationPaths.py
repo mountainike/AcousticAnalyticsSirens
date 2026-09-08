@@ -37,6 +37,7 @@ class PropagationPaths:
         horizontal_distances: np.ndarray (n_receivers,) - 2D ground distance in meters
         distances_3d: np.ndarray (n_receivers,) - 3D distance including elevation
         vertical_differences: np.ndarray (n_receivers,) - source MSL - receiver MSL
+        bearing_deg: np.ndarray (n_receivers,) - compass bearing, source -> receiver
         source_ground_elev: float - source ground elevation in meters
         source_msl: float - source height above mean sea level
         receiver_ground_elevs: np.ndarray (n_receivers,) - receiver ground elevations
@@ -74,6 +75,7 @@ class PropagationPaths:
         self.horizontal_distances = None  # (n_receivers,)
         self.distances_3d = None          # (n_receivers,)
         self.vertical_differences = None  # (n_receivers,)
+        self.bearing_deg = None           # (n_receivers,) - compass bearing, source -> receiver
         
         # Source elevation data
         self.source_ground_elev = None    # float
@@ -123,6 +125,7 @@ class PropagationPaths:
         - Source ground elevation and MSL height
         - Receiver ground elevations and MSL heights
         - Horizontal distances (great circle - Haversine formula)
+        - Compass bearing from source to each receiver
         - Vertical differences (source MSL - receiver MSL)
         - 3D distances (includes elevation differences)
         
@@ -169,7 +172,14 @@ class PropagationPaths:
         a = np.sin(dlat/2)**2 + np.cos(lat1_rad) * np.cos(lat2_rad) * np.sin(dlon/2)**2
         c = 2 * np.arctan2(np.sqrt(a), np.sqrt(1-a))
         self.horizontal_distances = R * c
-        
+
+        # ===== BEARING =====
+        # Initial compass bearing from source to each receiver (0-360, clockwise
+        # from north). Reuses lat1_rad/lat2_rad/dlon from the Haversine calc above.
+        bearing_y = np.sin(dlon) * np.cos(lat2_rad)
+        bearing_x = np.cos(lat1_rad) * np.sin(lat2_rad) - np.sin(lat1_rad) * np.cos(lat2_rad) * np.cos(dlon)
+        self.bearing_deg = (np.degrees(np.arctan2(bearing_y, bearing_x)) + 360) % 360
+
         # ===== 3D DISTANCES =====
         # Calculate vertical differences and 3D distances (vectorized)
         self.vertical_differences = self.source_msl - self.receiver_msl
@@ -269,6 +279,7 @@ class PropagationPaths:
             'horizontal_distance': self.horizontal_distances[receiver_index],
             'distance_3d': self.distances_3d[receiver_index],
             'vertical_difference': self.vertical_differences[receiver_index],
+            'bearing_deg': self.bearing_deg[receiver_index],
             'receiver_ground_elev': self.receiver_ground_elevs[receiver_index],
             'receiver_msl': self.receiver_msl[receiver_index],
             'distance_samples': self.distance_samples[receiver_index],
@@ -294,6 +305,8 @@ class PropagationPaths:
             memory_bytes += self.distances_3d.nbytes
         if self.vertical_differences is not None:
             memory_bytes += self.vertical_differences.nbytes
+        if self.bearing_deg is not None:
+            memory_bytes += self.bearing_deg.nbytes
         if self.receiver_ground_elevs is not None:
             memory_bytes += self.receiver_ground_elevs.nbytes
         if self.receiver_msl is not None:

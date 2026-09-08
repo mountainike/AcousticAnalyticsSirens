@@ -194,14 +194,20 @@ class StudyArea:
             print(f"   ❌ Failed to load elevation: {e}")
             raise
 
-    def _init_impedance_raster(self, impedance_map):
+    def _init_impedance_raster(self, impedance_map, raster_key='IMP', default_value=0.5):
         """
-        Initialize ground impedance raster from NLCD land cover.
-        
+        Initialize a ground impedance raster from NLCD land cover.
+
         Downloads NLCD land cover data and converts to acoustic impedance values.
-        
+
         Args:
             impedance_map: Dictionary mapping NLCD codes to impedance factors
+            raster_key: Key to store the result under in self.rasters (e.g.
+                'IMP' for ISO9613's G factor, 'IMP_NORD2000' for flow
+                resistivity) - lets two differently-valued rasters coexist
+                from the same underlying NLCD land cover fetch.
+            default_value: Fill value for pixels whose NLCD code isn't in
+                impedance_map (also used as the raster's nodata marker).
         """
         unique_filename = self._create_unique_filename(
             self.lower_left,
@@ -226,29 +232,47 @@ class StudyArea:
                 nlcd_data = src.read(1)
                 
                 # Convert NLCD codes to impedance values
-                impedance_data = self._nlcd_to_impedance(nlcd_data, impedance_map)
-                
-                self.rasters['IMP'] = {
+                impedance_data = self._nlcd_to_impedance(nlcd_data, impedance_map, default_value)
+
+                self.rasters[raster_key] = {
                     'data': impedance_data,
                     'transform': src.transform,
                     'crs': src.crs,
                     'bounds': src.bounds,
                     'shape': impedance_data.shape,
-                    'nodata': 0.5,  # Default impedance
+                    'nodata': default_value,
                     'resolution': src.res,
                     'file_path': nlcd_path
                 }
-            
-            print(f"   ✅ Impedance loaded: {impedance_data.shape} ({impedance_data.dtype})")
-            
+
+            print(f"   ✅ Impedance loaded ({raster_key}): {impedance_data.shape} ({impedance_data.dtype})")
+
             # Print impedance statistics
-            valid_data = impedance_data[impedance_data != 0.5]
+            valid_data = impedance_data[impedance_data != default_value]
             if len(valid_data) > 0:
                 print(f"   Impedance range: {np.min(valid_data):.2f} - {np.max(valid_data):.2f}")
             
         except Exception as e:
             print(f"   ❌ Failed to load impedance: {e}")
             raise
+
+    def ensure_nord2000_impedance_raster(self):
+        """
+        Build the Nord2000-specific impedance raster ('IMP_NORD2000', flow
+        resistivity in Rayls) if it doesn't already exist on this instance.
+
+        Not built in __init__ - ISO9613-only runs never need it, so it's
+        built lazily on first use by Nord2000.py instead. Reuses the same
+        cached NLCD land-cover fetch 'IMP' already triggered (NLCDFetcher
+        caches the download to disk), so this only costs a cheap numpy
+        remap, not a second network fetch.
+        """
+        if 'IMP_NORD2000' in self.rasters:
+            return
+        impedance_map = self._load_nlcd_impedance_map(
+            value_column='Flow Resistivity (Rayls, Nord2000)'
+        )
+        self._init_impedance_raster(impedance_map, raster_key='IMP_NORD2000', default_value=200.0)
 
     def _init_tree_canopy_raster(self):
         """
@@ -469,19 +493,20 @@ class StudyArea:
 
 
     @staticmethod
-    def _nlcd_to_impedance(nlcd_array, impedance_map):
+    def _nlcd_to_impedance(nlcd_array, impedance_map, default_value=0.5):
         """
         Convert NLCD land cover codes to acoustic impedance values.
-        
+
         Args:
             nlcd_array: numpy array of NLCD land cover codes
             impedance_map: Dictionary mapping NLCD codes to impedance factors
-        
+            default_value: Fill value for codes not present in impedance_map
+
         Returns:
             numpy array of impedance values (float32)
         """
         # Initialize with default impedance
-        impedance = np.full(nlcd_array.shape, 0.5, dtype=np.float32)
+        impedance = np.full(nlcd_array.shape, default_value, dtype=np.float32)
         
         # Map NLCD codes to impedance values
         for nlcd_code, impedance_value in impedance_map.items():
@@ -850,13 +875,25 @@ class StudyArea:
         print(f"✅ Resolution: {self.resolution:.2f} meters")
     
     @staticmethod
-    def _load_nlcd_impedance_map():
-        """Load NLCD impedance mapping from CSV file."""
+    def _load_nlcd_impedance_map(
+        csv_filename='NLCD_Impedance_Combined.csv',
+        code_column='NLCD Classification',
+        value_column='G (ISO9613)'
+    ):
+        """
+        Load an NLCD code -> impedance value mapping from a CSV file.
+
+        The combined lookup table carries multiple value columns keyed by
+        the same NLCD code (currently 'G (ISO9613)' and
+        'Flow Resistivity (Rayls, Nord2000)') - value_column picks which one
+        to load, so ISO9613 and Nord2000 can share one file without sharing
+        a value convention.
+        """
         import csv
         from pathlib import Path
-        
+
         script_dir = Path.cwd()
-        csv_path = os.path.join(script_dir, 'helper_files', 'NLCD_Surface_Classifications.csv')
+        csv_path = os.path.join(script_dir, 'helper_files', csv_filename)
         
         impedance_map = {}
         
@@ -879,15 +916,15 @@ class StudyArea:
         reader.fieldnames = [field.strip() if field else field for field in reader.fieldnames]
         
         for row in reader:
-            nlcd_code_str = row['NLCD Classification'].strip().replace('\xa0', '').replace('\u00a0', '')
-            impedance_str = row['ISO 9613 designation'].strip().replace('\xa0', '').replace('\u00a0', '')
+            nlcd_code_str = row[code_column].strip().replace('\xa0', '').replace('\u00a0', '')
+            impedance_str = row[value_column].strip().replace('\xa0', '').replace('\u00a0', '')
             
             nlcd_code = int(nlcd_code_str)
             impedance_factor = float(impedance_str)
             
             impedance_map[nlcd_code] = impedance_factor
         
-        print(f"✅ Loaded {len(impedance_map)} NLCD impedance mappings")
+        print(f"✅ Loaded {len(impedance_map)} NLCD impedance mappings ({value_column})")
         return impedance_map
     
     def _create_unique_filename(self, lower_left, upper_right, base_name):

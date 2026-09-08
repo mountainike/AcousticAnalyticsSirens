@@ -1,1 +1,4 @@
 Add Siren Class to front end.
+Add a "uniform impedance" override option to the Calculation (ISO9613) tab - lets the user set the whole study area to a single G-factor value instead of the NLCD-derived raster.
+Add a "uniform impedance" override option to the Nord2000 tab - lets the user set the whole study area to a single flow resistivity (Rayls) value instead of the NLCD-derived raster.
+Add a way to override/edit individual NLCD_Impedance_Combined.csv values per land-cover code (not just one uniform value for the whole area) - e.g. a GUI editor for the G/Flow Resistivity columns.

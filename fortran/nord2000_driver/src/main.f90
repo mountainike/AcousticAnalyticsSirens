@@ -100,6 +100,8 @@ program nord2000_driver
                          cv2, ct2, sdtdz, su, &
                          tree_density, tree_radius, tree_height, attbnd)
 
+        print *, 'receiver', rec_idx, ' nfreq=', nfreq, ' ierr=', ierr
+
         write(out_unit) rec_idx, attbnd
     end do
 

@@ -1,0 +1,21 @@
+&NORD2000_RUN
+  n_receivers = 2
+  n_samples = 20
+  nfreq = 3
+  freq = 500.0d0, 1000.0d0, 2000.0d0
+  src_height_agl = 15.0d0
+  t0 = 20.0d0
+  z0 = 0.1d0
+  dtdz = 0.0d0
+  cv2 = 0.0d0
+  ct2 = 0.0d0
+  sdtdz = 0.0d0
+  su = 0.0d0
+  tree_density = 0.0d0
+  tree_radius = 0.0d0
+  tree_height = 0.0d0
+  wind_speed_ms = 3.0d0
+  wind_from_deg = 225.0d0
+  terrain_file = 'C:\Users\Mount\OneDrive\Documents\2025_webbased_modeling\GEETest\fortran\nord2000_driver\sample_input\terrain_case_b.bin'
+  results_file = 'C:\Users\Mount\OneDrive\Documents\2025_webbased_modeling\GEETest\fortran\nord2000_driver\sample_input\results_case_b.bin'
+/

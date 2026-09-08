@@ -243,9 +243,10 @@ class SirenProgressDialog(QDialog):
         Return the calculation result.
 
         Returns:
-            tuple: (success, combined_contour, fema_contour, study_area)
+            tuple: (success, combined_contour, fema_contour, study_area, metadata_file)
         """
-        return self.calculation_successful, self.combined_contour, self.fema_contour, self.study_area
+        return (self.calculation_successful, self.combined_contour, self.fema_contour,
+                self.study_area, self.metadata_file)
 
 
 # -----------------------------------------------------------------------------
@@ -262,7 +263,7 @@ def run_siren_calculation_with_progress(siren_list, parameters, parent_widget=No
         parent_widget: Parent Qt widget (optional)
 
     Returns:
-        tuple: (success, combined_contour, fema_contour, study_area)
+        tuple: (success, combined_contour, fema_contour, study_area, metadata_file)
     """
     dialog = SirenProgressDialog(siren_list, parameters, parent_widget)
     dialog.exec()

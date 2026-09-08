@@ -5,6 +5,7 @@ import pandas as pd
 import geopandas as gpd
 import zipfile
 import re
+import shutil
 from shapely.ops import unary_union
 from csv_importer import SmartCSVImporter
 
@@ -25,6 +26,8 @@ from siren_type_loader import load_siren_types_from_folder
 from SirenProgressDialog import run_siren_calculation_with_progress
 from AmbientNoiseClass import AmbientRegion
 from ContourLevelsDialog import ContourLevelsDialog
+from ExportContoursDialog import ExportContoursDialog
+from KmlExport import write_kml
 import ContourColorScale
 
 import warnings
@@ -202,6 +205,7 @@ class SirenAnalysisApp(QMainWindow):
         self.siren_objects = []
         self.combined_contour = None  # Storage for combined contour object # Stores Siren class in a list
         self.fema_contour = None  # Dedicated 60/70 dBC contour, independent of display levels
+        self.last_metadata_file = None  # Forensic-trail JSON from the most recent calculation - copied alongside exported contours, see _export_selected_contours
         self.siren_data = {} # Stores dictionary representations for JS sync
         self.contour_levels_colors = list(ContourColorScale.TRAFFIC_LIGHT)  # [(level, hex_color), ...]
 
@@ -431,7 +435,7 @@ class SirenAnalysisApp(QMainWindow):
 
         # Add the calulation button, and center it in the dialog pane.
         calc_button = QPushButton("Run Calculation")
-        calc_button.clicked.connect(self._launch_calculation)
+        calc_button.clicked.connect(lambda: self._launch_calculation('ISO9613'))
 # --- 2. Create centering layout (QHBoxLayout) ---
         button_container_layout = QHBoxLayout()
         
@@ -451,7 +455,153 @@ class SirenAnalysisApp(QMainWindow):
 
         # Launch the tab
         tab_widget.addTab(calc_tab, "Calculation")
-        
+
+        self._model_widgets = {
+            'ISO9613': {
+                'grid_spacing': self.grid_spacing_input,
+                'grid_height': self.grid_height_input,
+                'calc_distance': self.calc_distance_input,
+                'feature_size': self.feature_size_input,
+                'temperature': self.temperature_input,
+                'humidity': self.humidity_input,
+                'pressure': self.pressure_input,
+                'c0': self.C0_input,
+            }
+        }
+
+        # --- Nord2000 Tab ---
+        # Mirrors the Calculation tab's shared inputs, replacing the
+        # ISO9613-specific C0/Cmet field with the wind inputs Nord2000
+        # needs (see Nord2000.py / fortran/nord2000_driver/src/main.f90).
+        nord2000_tab = QWidget()
+        nord2000_layout = QFormLayout(nord2000_tab)
+
+        self.nord2000_grid_spacing_input = QLineEdit("100")
+        nord2000_layout.addRow("Grid Spacing (meters):", self.nord2000_grid_spacing_input)
+
+        self.nord2000_grid_height_input = QLineEdit("1.4")
+        nord2000_layout.addRow("Grid Height (meters):", self.nord2000_grid_height_input)
+
+        self.nord2000_calc_distance_input = QDoubleSpinBox()
+        self.nord2000_calc_distance_input.setRange(100, 9000)
+        self.nord2000_calc_distance_input.setValue(5000)
+        self.nord2000_calc_distance_input.setDecimals(0)
+        self.nord2000_calc_distance_input.setSuffix(" m")
+        nord2000_layout.addRow("Max Calc Dist. (meters):", self.nord2000_calc_distance_input)
+
+        self.nord2000_feature_size_input = QLineEdit("7")
+        nord2000_layout.addRow("Smallest Feature (acres):", self.nord2000_feature_size_input)
+
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        nord2000_layout.addRow(separator)
+        # --------------------------
+
+        self.nord2000_temperature_input = QLineEdit("20")
+        nord2000_layout.addRow("Temperature (°C):", self.nord2000_temperature_input)
+
+        self.nord2000_humidity_input = QLineEdit("50")
+        nord2000_layout.addRow("Relative Humidity (%):", self.nord2000_humidity_input)
+
+        self.nord2000_pressure_input = QLineEdit("101.325")
+        nord2000_layout.addRow("Atm Pressure (kPa):", self.nord2000_pressure_input)
+
+        self.nord2000_wind_speed_input = QDoubleSpinBox()
+        self.nord2000_wind_speed_input.setRange(0, 50)
+        self.nord2000_wind_speed_input.setDecimals(1)
+        self.nord2000_wind_speed_input.setSuffix(" m/s")
+        nord2000_layout.addRow("Wind Speed:", self.nord2000_wind_speed_input)
+
+        self.nord2000_wind_direction_input = QDoubleSpinBox()
+        self.nord2000_wind_direction_input.setRange(0, 360)
+        self.nord2000_wind_direction_input.setDecimals(0)
+        self.nord2000_wind_direction_input.setSuffix(" deg")
+        self.nord2000_wind_direction_input.setToolTip(
+            "Meteorological convention: direction the wind is blowing FROM "
+            "(e.g. 270 = wind from the west)."
+        )
+        nord2000_layout.addRow("Wind From Direction:", self.nord2000_wind_direction_input)
+
+        self.nord2000_dtdz_input = QDoubleSpinBox()
+        self.nord2000_dtdz_input.setRange(-1000.0, 1000.0)
+        self.nord2000_dtdz_input.setDecimals(1)
+        self.nord2000_dtdz_input.setSuffix(" °C/1000m")
+        self.nord2000_dtdz_input.setToolTip(
+            "Average temperature gradient near the surface. Positive = "
+            "temperature increasing with height (stable/inversion), "
+            "negative = decreasing with height (unstable). Standard "
+            "atmosphere is about -6.5 °C/1000m. Converted to °C/m "
+            "before being passed to the calculation."
+        )
+        nord2000_layout.addRow("Thermal Lapse Rate:", self.nord2000_dtdz_input)
+
+        self.nord2000_z0_input = QDoubleSpinBox()
+        self.nord2000_z0_input.setRange(0.0, 5.0)
+        self.nord2000_z0_input.setDecimals(3)
+        self.nord2000_z0_input.setValue(0.1)
+        self.nord2000_z0_input.setSuffix(" m")
+        self.nord2000_z0_input.setToolTip("Ground roughness length.")
+        nord2000_layout.addRow("Roughness Length (z0):", self.nord2000_z0_input)
+
+        self.nord2000_cv2_input = QDoubleSpinBox()
+        self.nord2000_cv2_input.setRange(0.0, 5.0)
+        self.nord2000_cv2_input.setDecimals(3)
+        self.nord2000_cv2_input.setValue(0.12)
+        self.nord2000_cv2_input.setSuffix(" m^(4/3)/s^2")
+        self.nord2000_cv2_input.setToolTip("Turbulence structure parameter, wind.")
+        nord2000_layout.addRow("Turbulence (Cv2):", self.nord2000_cv2_input)
+
+        self.nord2000_ct2_input = QDoubleSpinBox()
+        self.nord2000_ct2_input.setRange(0.0, 5.0)
+        self.nord2000_ct2_input.setDecimals(4)
+        self.nord2000_ct2_input.setValue(0.008)
+        self.nord2000_ct2_input.setSuffix(" K/s^2")
+        self.nord2000_ct2_input.setToolTip("Turbulence structure parameter, temperature.")
+        nord2000_layout.addRow("Turbulence (Ct2):", self.nord2000_ct2_input)
+
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        nord2000_layout.addRow(separator)
+        # --------------------------
+
+        nord2000_contour_levels_button = QPushButton("Contour Levels...")
+        nord2000_contour_levels_button.clicked.connect(self._open_contour_levels_dialog)
+        nord2000_layout.addRow(nord2000_contour_levels_button)
+
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        nord2000_layout.addRow(separator)
+        # --------------------------
+
+        nord2000_calc_button = QPushButton("Run Calculation")
+        nord2000_calc_button.clicked.connect(lambda: self._launch_calculation('Nord2000'))
+        nord2000_button_container_layout = QHBoxLayout()
+        nord2000_button_container_layout.addStretch()
+        nord2000_button_container_layout.addWidget(nord2000_calc_button)
+        nord2000_button_container_layout.addStretch()
+        nord2000_layout.addRow(nord2000_button_container_layout)
+
+        tab_widget.addTab(nord2000_tab, "Nord2000")
+
+        self._model_widgets['Nord2000'] = {
+            'grid_spacing': self.nord2000_grid_spacing_input,
+            'grid_height': self.nord2000_grid_height_input,
+            'calc_distance': self.nord2000_calc_distance_input,
+            'feature_size': self.nord2000_feature_size_input,
+            'temperature': self.nord2000_temperature_input,
+            'humidity': self.nord2000_humidity_input,
+            'pressure': self.nord2000_pressure_input,
+            'wind_speed': self.nord2000_wind_speed_input,
+            'wind_direction': self.nord2000_wind_direction_input,
+            'dtdz': self.nord2000_dtdz_input,
+            'z0': self.nord2000_z0_input,
+            'cv2': self.nord2000_cv2_input,
+            'ct2': self.nord2000_ct2_input,
+        }
+
         # --- FEMA Tab ---
         fema_tab = QWidget()
         fema_layout = QVBoxLayout(fema_tab)
@@ -880,8 +1030,9 @@ class SirenAnalysisApp(QMainWindow):
             self.contour_levels_colors = dialog.get_values()
             self.update_status(f"Contour levels updated ({len(self.contour_levels_colors)} levels)")
 
-    def _launch_calculation(self):
-        """Gathers data and launches the background calculation process with progress dialog."""
+    def _launch_calculation(self, acoustic_model: str = 'ISO9613'):
+        """Gathers data from the given model's tab and launches the background
+        calculation process with progress dialog."""
         if not self.siren_objects:
             QMessageBox.warning(self, "Warning", "Please add at least one siren before calculating.")
             return
@@ -890,30 +1041,43 @@ class SirenAnalysisApp(QMainWindow):
         self._call_js_method('clearContours')
         self.update_status("Clearing old contours...")
 
-        # Gather parameters from GUI inputs
+        widgets = self._model_widgets[acoustic_model]
+
+        # Gather parameters from the GUI inputs on that model's tab
         parameters = {
-            "grid_spacing_m": float(self.grid_spacing_input.text()),
-            "calc_distance_m": float(self.calc_distance_input.value()),
-            "grid_height_m": float(self.grid_height_input.text()),
-            "smallest_feature_acres": float(self.feature_size_input.text()),
-            "temperature_c": float(self.temperature_input.text()),
-            "relative_humidity_pct": float(self.humidity_input.text()),
-            "atm_pressure_kpa": float(self.pressure_input.text()),
-            "meteorological_factor": float(self.C0_input.text()),
+            "grid_spacing_m": float(widgets['grid_spacing'].text()),
+            "calc_distance_m": float(widgets['calc_distance'].value()),
+            "grid_height_m": float(widgets['grid_height'].text()),
+            "smallest_feature_acres": float(widgets['feature_size'].text()),
+            "temperature_c": float(widgets['temperature'].text()),
+            "relative_humidity_pct": float(widgets['humidity'].text()),
+            "atm_pressure_kpa": float(widgets['pressure'].text()),
             'contour_mode': self.contour_mode,
-            'acoustic_model': 'ISO9613',
+            'acoustic_model': acoustic_model,
             'contour_levels': [level for level, _ in self.contour_levels_colors],
             'level_colors': dict(self.contour_levels_colors),
             'metric': 'dBC',
             'output_dir': 'cached_contours'  # ADD THIS (optional - where to save files)
         }
+
+        if acoustic_model == 'ISO9613':
+            parameters['meteorological_factor'] = float(widgets['c0'].text())
+        elif acoustic_model == 'Nord2000':
+            parameters['wind_speed_ms'] = float(widgets['wind_speed'].value())
+            parameters['wind_from_deg'] = float(widgets['wind_direction'].value())
+            # GUI is in °C/1000m (human-friendly); Nord2000.py/the Fortran
+            # driver expect °C/m.
+            parameters['nord2000_dtdz'] = float(widgets['dtdz'].value()) / 1000.0
+            parameters['nord2000_z0'] = float(widgets['z0'].value())
+            parameters['nord2000_cv2'] = float(widgets['cv2'].value())
+            parameters['nord2000_ct2'] = float(widgets['ct2'].value())
         # Store parameters as instance variables for later use
         self.calc_params = parameters
         
         self.update_status(f"Starting calculation for {len(self.siren_objects)} sirens...")
         
         # Run calculation with progress dialog (BLOCKS until complete or cancelled)
-        success, self.combined_contour, self.fema_contour, self.study_area = run_siren_calculation_with_progress(
+        success, self.combined_contour, self.fema_contour, self.study_area, self.last_metadata_file = run_siren_calculation_with_progress(
             siren_list=self.siren_objects,
             parameters=parameters,
             parent_widget=self
@@ -1082,132 +1246,209 @@ class SirenAnalysisApp(QMainWindow):
                 )
 
     def _export_contours_dialog(self):
-        """Opens a save dialog to export all contour GeoJSON files."""
+        """Opens a QGIS-style export dialog for contour/siren layers."""
         if not self.siren_objects:
             QMessageBox.warning(self, "No Contours", "No contours available to export.")
             return
 
-        # Ask user to choose a directory
-        file_path = QFileDialog.getExistingDirectory(
-            self,
-            "Select Folder to Store Contours",
-            ""
-        )
-        
-        if not file_path:
-            return  # User cancelled
-        
-        # --- Integration Point ---
-        # Now you can use 'file_path' and 'selected_filter' in your export logic.
-        print(f"User selected path: {file_path}")
-        saved_files = self._export_contours(file_path)
+        candidates = self._build_export_candidates()
+        if not candidates:
+            QMessageBox.warning(
+                self, "No Contours",
+                "No contour files were found to export. Run a calculation first."
+            )
+            return
 
-    def _export_contours(self, file_path):
+        dialog = ExportContoursDialog(self, candidates)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        destination_dir, format_key, selected_keys = dialog.get_values()
+        self._export_selected_contours(destination_dir, format_key, selected_keys, candidates)
+
+    def _build_export_candidates(self):
         """
-        Exports contour files as ESRI Shapefiles to the selected directory.
-        Handles both individual siren contours and combined contours.
-        Also exports all siren locations as a single point shapefile.
-
-        Args:
-            file_path (str): The directory path chosen by the user.
+        Builds the list of exportable layers for the current state - one
+        entry per siren contour that actually resolves to an existing file,
+        one for the combined contour if present, and one for siren locations
+        (always available if any sirens exist, since it's built live rather
+        than read from a file).
         """
-        
-        print("--- Starting Contour Export ---")
-        
-        try:
-            from shapely.geometry import Point
-            
-            exported_count = 0
-            
-            # Check if we're in combined mode
-            if self.contour_mode in ['combined_max', 'combined_sum']:
-                # Combined mode: export the single combined contour
-                if self.combined_contour and hasattr(self.combined_contour, 'file_path'):
-                    combined_geojson = self.combined_contour.file_path
-                else:
-                    QMessageBox.warning(self, "Export Error", "Combined contour not found or has no file path.")
-                    return False                
-                
-                if os.path.exists(combined_geojson):
-                    export_filename = "Combined_Contours.shp"
-                    export_path = os.path.join(file_path, export_filename)
-                    gdf = gpd.read_file(combined_geojson)
-                    gdf.to_file(export_path, driver='ESRI Shapefile')
-                    print(f"✅ Exported: {export_filename}")
-                    exported_count = 1
-                else:
-                    QMessageBox.warning(self, "Export Error", "Combined contour file not found.")
-                    return False
-            else:
-                # Individual mode: export each siren's contour
-                for siren in self.siren_objects:
-                    # Check if siren has a contour file path
-                    if not hasattr(siren, 'contour_file_path') or not siren.contour_file_path:
-                        # Try to find the contour file by generating expected filename
-                        base_filename = siren.generate_unique_filename(
-                                        grid_spacing_m=float(self.grid_spacing_input.text()),
-                                        grid_height_m=float(self.grid_height_input.text()),
-                                        calc_distance_m=float(self.calc_distance_input.value()),
-                                        temperature_c=float(self.temperature_input.text()),
-                                        relative_humidity_pct=float(self.humidity_input.text()),
-                                        atm_pressure_kpa=float(self.pressure_input.text()),
-                                        meteorological_factor=float(self.C0_input.text()),
-                                        smallest_feature_acres=float(self.feature_size_input.text())
-)
-                        geojson_path = f"{base_filename}_dbc.geojson"
-                    else:
-                        geojson_path = siren.contour_file_path
-                    
-                    if os.path.exists(geojson_path):
-                        # Create the shapefile from the geojson
-                        export_filename = f"{siren.name}.shp"
-                        export_path = os.path.join(file_path, export_filename)
-                        gdf = gpd.read_file(geojson_path)
-                        gdf.to_file(export_path, driver='ESRI Shapefile')
-                        print(f"✅ Exported: {export_filename}")
-                        exported_count += 1
-                    else:
-                        print(f"⚠️ Contour file not found for siren: {siren.name}")
+        candidates = []
 
-            # Export all siren locations as a single point shapefile
-            if self.siren_objects:
-                siren_data = []
-                for siren in self.siren_objects:
-                    siren_data.append({
-                        'geometry': Point(siren.lng, siren.lat),  # Shapefile uses (lon, lat)
-                        'name': siren.name,
-                        'type': siren.siren_type,
-                        'height_ft': siren.height_ft,
-                        'height_m': round(siren.height_ft * 0.3048, 2),
-                        'latitude': siren.lat,
-                        'longitude': siren.lng
+        if self.contour_mode in ['combined_max', 'combined_sum']:
+            if self.combined_contour and self.combined_contour.exists():
+                candidates.append({
+                    'key': 'combined',
+                    'label': 'Combined Contour',
+                    'kind': 'combined',
+                    'geojson_path': self.combined_contour.file_path,
+                })
+        else:
+            for siren in self.siren_objects:
+                # Check if siren has a contour file path
+                if hasattr(siren, 'contour_file_path') and siren.contour_file_path:
+                    geojson_path = siren.contour_file_path
+                else:
+                    # Try to find the contour file by generating expected filename
+                    base_filename = siren.generate_unique_filename(
+                        grid_spacing_m=float(self.grid_spacing_input.text()),
+                        grid_height_m=float(self.grid_height_input.text()),
+                        calc_distance_m=float(self.calc_distance_input.value()),
+                        temperature_c=float(self.temperature_input.text()),
+                        relative_humidity_pct=float(self.humidity_input.text()),
+                        atm_pressure_kpa=float(self.pressure_input.text()),
+                        meteorological_factor=float(self.C0_input.text()),
+                        smallest_feature_acres=float(self.feature_size_input.text())
+                    )
+                    geojson_path = f"{base_filename}_dbc.geojson"
+
+                if os.path.exists(geojson_path):
+                    candidates.append({
+                        'key': f'siren_{siren.id}',
+                        'label': f'{siren.name} (Contour)',
+                        'kind': 'siren_contour',
+                        'siren': siren,
+                        'geojson_path': geojson_path,
                     })
-                
-                siren_gdf = gpd.GeoDataFrame(siren_data, crs="EPSG:4326")
-                siren_export_path = os.path.join(file_path, "Sirens.shp")
-                siren_gdf.to_file(siren_export_path, driver='ESRI Shapefile')
-                print(f"✅ Exported siren locations: Sirens.shp")
+                else:
+                    print(f"⚠️ Contour file not found for siren: {siren.name}")
 
-            if exported_count > 0:
-                self.update_status(f"Exported {exported_count} contour file(s) and siren locations to {file_path}")
-                QMessageBox.information(
-                    self, 
-                    "Export Successful", 
-                    f"Successfully exported {exported_count} contour file(s) and siren locations to:\n{file_path}"
-                )
+        if self.siren_objects:
+            candidates.append({
+                'key': 'sirens_points',
+                'label': 'Siren Locations (points)',
+                'kind': 'points',
+            })
+
+        return candidates
+
+    def _export_selected_contours(self, destination_dir, format_key, selected_keys, candidates):
+        """
+        Exports the selected candidates to destination_dir in the chosen
+        format ('shp' | 'geojson' | 'kmz').
+        """
+        from shapely.geometry import Point
+
+        os.makedirs(destination_dir, exist_ok=True)
+
+        candidates_by_key = {c['key']: c for c in candidates}
+        selected = [candidates_by_key[k] for k in selected_keys if k in candidates_by_key]
+
+        # Sanitize + dedupe siren contour filenames up front, so two sirens
+        # that differ only in an unsafe character can't collide.
+        used_names = set()
+        siren_filenames = {}
+        for c in selected:
+            if c['kind'] != 'siren_contour':
+                continue
+            base = self._sanitize_export_name(c['siren'].name)
+            name = base
+            suffix = 2
+            while name in used_names:
+                name = f"{base}_{suffix}"
+                suffix += 1
+            used_names.add(name)
+            siren_filenames[c['key']] = name
+
+        # Resolve final output paths up front so we can ask about overwrites once.
+        planned = []  # list of (candidate, export_path)
+        for c in selected:
+            if c['kind'] == 'siren_contour':
+                filename = f"{siren_filenames[c['key']]}.{format_key}"
+            elif c['kind'] == 'combined':
+                filename = f"Combined_Contours.{format_key}"
+            elif c['kind'] == 'points':
+                filename = f"Sirens.{format_key}"
             else:
-                QMessageBox.warning(
-                    self,
-                    "No Files Found",
-                    "No contour files were found to export. Run a calculation first."
-                )
-            
-            return exported_count > 0  # Return True if any files were exported
-                
+                continue
+            planned.append((c, os.path.join(destination_dir, filename)))
+
+        # The forensic-trail metadata from the calculation that produced
+        # these contours travels with them - copied (not moved) into every
+        # export destination, since the same calculation can be exported to
+        # multiple folders/formats over time.
+        metadata_export_path = None
+        if self.last_metadata_file and os.path.exists(self.last_metadata_file):
+            metadata_export_path = os.path.join(destination_dir, os.path.basename(self.last_metadata_file))
+
+        existing = [path for _c, path in planned if os.path.exists(path)]
+        if metadata_export_path and os.path.exists(metadata_export_path):
+            existing.append(metadata_export_path)
+        if existing:
+            reply = QMessageBox.question(
+                self, "Overwrite Files?",
+                f"{len(existing)} file(s) already exist in the destination folder "
+                f"and will be overwritten. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+
+        exported_count = 0
+        try:
+            for c, export_path in planned:
+                if c['kind'] == 'points':
+                    siren_data = []
+                    for siren in self.siren_objects:
+                        siren_data.append({
+                            'geometry': Point(siren.lng, siren.lat),  # Shapefile uses (lon, lat)
+                            'name': siren.name,
+                            'type': siren.siren_type,
+                            'height_ft': siren.height_ft,
+                            'height_m': round(siren.height_ft * 0.3048, 2),
+                            'latitude': siren.lat,
+                            'longitude': siren.lng
+                        })
+                    gdf = gpd.GeoDataFrame(siren_data, crs="EPSG:4326")
+                else:
+                    gdf = gpd.read_file(c['geojson_path'])
+
+                self._write_gdf(gdf, export_path, format_key)
+                print(f"✅ Exported: {os.path.basename(export_path)}")
+                exported_count += 1
+
+            metadata_note = ""
+            if metadata_export_path:
+                shutil.copy2(self.last_metadata_file, metadata_export_path)
+                print(f"✅ Copied calculation metadata: {os.path.basename(metadata_export_path)}")
+                metadata_note = " plus the calculation metadata"
+
+            self.update_status(f"Exported {exported_count} layer(s){metadata_note} to {destination_dir}")
+            QMessageBox.information(
+                self, "Export Successful",
+                f"Successfully exported {exported_count} layer(s){metadata_note} to:\n{destination_dir}"
+            )
         except Exception as e:
             QMessageBox.critical(self, "Export Error", f"Failed to export contours: {e}")
             print(f"❌ Export error: {e}")
-            return False
+
+    def _write_gdf(self, gdf, export_path, format_key):
+        """Writes a GeoDataFrame to export_path in the given format ('shp'/'geojson'/'kmz')."""
+        if format_key == 'shp':
+            gdf.to_file(export_path, driver='ESRI Shapefile')
+        elif format_key == 'geojson':
+            gdf.to_file(export_path, driver='GeoJSON')
+        elif format_key == 'kmz':
+            # Hand-written KML (see KmlExport.py) rather than
+            # gdf.to_file(driver='KML') - GDAL's plain KML driver (the only
+            # one compiled into this env's GDAL build; LIBKML isn't
+            # available) was verified to corrupt/drop ExtendedData fields
+            # for multi-column GeoDataFrames. A KMZ is just a zipped KML, so
+            # write the .kml then zip it ourselves.
+            tmp_kml = export_path[:-len('.kmz')] + '.kml'
+            write_kml(gdf, tmp_kml)
+            with zipfile.ZipFile(export_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+                zf.write(tmp_kml, arcname='doc.kml')
+            os.remove(tmp_kml)
+        else:
+            raise ValueError(f"Unknown export format: {format_key}")
+
+    @staticmethod
+    def _sanitize_export_name(name: str) -> str:
+        """Makes a siren name safe to use as a filename."""
+        cleaned = re.sub(r'[\\/:*?"<>|]', '_', name).strip()
+        return cleaned or 'siren'
     
     # ===== MENU BAR AND CASE MANAGEMENT METHODS =====
     
@@ -2028,7 +2269,23 @@ class SirenAnalysisApp(QMainWindow):
             "atm_pressure_kpa": float(self.pressure_input.text()),
             "meteorological_factor": float(self.C0_input.text()),
             'contour_mode': self.contour_mode,
-            'acoustic_model': 'ISO9613'
+            'acoustic_model': 'ISO9613',
+            # Nord2000 tab - a separate widget set from the ISO9613 fields
+            # above (see self._model_widgets['Nord2000']), saved so a
+            # reopened case doesn't silently lose them.
+            'nord2000_grid_spacing_m': float(self.nord2000_grid_spacing_input.text()),
+            'nord2000_grid_height_m': float(self.nord2000_grid_height_input.text()),
+            'nord2000_calc_distance_m': float(self.nord2000_calc_distance_input.value()),
+            'nord2000_smallest_feature_acres': float(self.nord2000_feature_size_input.text()),
+            'nord2000_temperature_c': float(self.nord2000_temperature_input.text()),
+            'nord2000_relative_humidity_pct': float(self.nord2000_humidity_input.text()),
+            'nord2000_atm_pressure_kpa': float(self.nord2000_pressure_input.text()),
+            'nord2000_wind_speed_ms': float(self.nord2000_wind_speed_input.value()),
+            'nord2000_wind_from_deg': float(self.nord2000_wind_direction_input.value()),
+            'nord2000_dtdz_c_per_1000m': float(self.nord2000_dtdz_input.value()),
+            'nord2000_z0_m': float(self.nord2000_z0_input.value()),
+            'nord2000_cv2': float(self.nord2000_cv2_input.value()),
+            'nord2000_ct2': float(self.nord2000_ct2_input.value()),
         }
         
         # Create the case data structure
@@ -2107,7 +2364,22 @@ class SirenAnalysisApp(QMainWindow):
         self.humidity_input.setText(str(parameters.get("relative_humidity_pct", "50")))
         self.pressure_input.setText(str(parameters.get("atm_pressure_kpa", "101.325")))
         self.C0_input.setText(str(parameters.get("meteorological_factor", "3")))
-        
+
+        # Nord2000 tab (separate widget set - see _save_case)
+        self.nord2000_grid_spacing_input.setText(str(parameters.get("nord2000_grid_spacing_m", "100")))
+        self.nord2000_grid_height_input.setText(str(parameters.get("nord2000_grid_height_m", "1.4")))
+        self.nord2000_calc_distance_input.setValue(float(parameters.get("nord2000_calc_distance_m", 5000)))
+        self.nord2000_feature_size_input.setText(str(parameters.get("nord2000_smallest_feature_acres", "7")))
+        self.nord2000_temperature_input.setText(str(parameters.get("nord2000_temperature_c", "20")))
+        self.nord2000_humidity_input.setText(str(parameters.get("nord2000_relative_humidity_pct", "50")))
+        self.nord2000_pressure_input.setText(str(parameters.get("nord2000_atm_pressure_kpa", "101.325")))
+        self.nord2000_wind_speed_input.setValue(float(parameters.get("nord2000_wind_speed_ms", 0.0)))
+        self.nord2000_wind_direction_input.setValue(float(parameters.get("nord2000_wind_from_deg", 0.0)))
+        self.nord2000_dtdz_input.setValue(float(parameters.get("nord2000_dtdz_c_per_1000m", 0.0)))
+        self.nord2000_z0_input.setValue(float(parameters.get("nord2000_z0_m", 0.1)))
+        self.nord2000_cv2_input.setValue(float(parameters.get("nord2000_cv2", 0.12)))
+        self.nord2000_ct2_input.setValue(float(parameters.get("nord2000_ct2", 0.008)))
+
         # Restore contour mode
         contour_mode = parameters.get("contour_mode", "individual")
         if contour_mode == "combined_max":
@@ -2150,6 +2422,21 @@ class SirenAnalysisApp(QMainWindow):
         self.humidity_input.setText("50")
         self.pressure_input.setText("101.325")
         self.C0_input.setText("3")
+
+        # Nord2000 tab (separate widget set - see _save_case)
+        self.nord2000_grid_spacing_input.setText("100")
+        self.nord2000_grid_height_input.setText("1.4")
+        self.nord2000_calc_distance_input.setValue(5000)
+        self.nord2000_feature_size_input.setText("7")
+        self.nord2000_temperature_input.setText("20")
+        self.nord2000_humidity_input.setText("50")
+        self.nord2000_pressure_input.setText("101.325")
+        self.nord2000_wind_speed_input.setValue(0.0)
+        self.nord2000_wind_direction_input.setValue(0.0)
+        self.nord2000_dtdz_input.setValue(0.0)
+        self.nord2000_z0_input.setValue(0.1)
+        self.nord2000_cv2_input.setValue(0.12)
+        self.nord2000_ct2_input.setValue(0.008)
 
     def _send_siren_types_to_js(self, ok):
     #Sends the loaded siren types to JavaScript after the page loads.

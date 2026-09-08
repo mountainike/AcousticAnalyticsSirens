@@ -1,0 +1,61 @@
+<?xml version='1.0' encoding='utf-8'?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <Placemark>
+      <name>70 dB</name>
+      <Style>
+        <PolyStyle>
+          <color>c800ffff</color>
+        </PolyStyle>
+        <LineStyle>
+          <color>ff00ffff</color>
+          <width>2</width>
+        </LineStyle>
+      </Style>
+      <ExtendedData>
+        <Data name="LEVEL_DB">
+          <value>70.0</value>
+        </Data>
+        <Data name="AREA_M2">
+          <value>12345.6</value>
+        </Data>
+      </ExtendedData>
+      <Polygon>
+        <outerBoundaryIs>
+          <LinearRing>
+            <coordinates>-82.53,35.61 -82.52,35.61 -82.52,35.62 -82.53,35.62 -82.53,35.61</coordinates>
+          </LinearRing>
+        </outerBoundaryIs>
+      </Polygon>
+    </Placemark>
+    <Placemark>
+      <name>80 dB</name>
+      <Style>
+        <PolyStyle>
+          <color>c80000ff</color>
+        </PolyStyle>
+        <LineStyle>
+          <color>ff0000ff</color>
+          <width>2</width>
+        </LineStyle>
+      </Style>
+      <ExtendedData>
+        <Data name="LEVEL_DB">
+          <value>80.0</value>
+        </Data>
+        <Data name="AREA_M2">
+          <value>999.0</value>
+        </Data>
+      </ExtendedData>
+      <MultiGeometry>
+        <Polygon>
+          <outerBoundaryIs>
+            <LinearRing>
+              <coordinates>-82.5,35.6 -82.49,35.6 -82.49,35.61 -82.5,35.6</coordinates>
+            </LinearRing>
+          </outerBoundaryIs>
+        </Polygon>
+      </MultiGeometry>
+    </Placemark>
+  </Document>
+</kml>

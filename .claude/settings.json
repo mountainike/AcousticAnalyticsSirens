@@ -2,7 +2,9 @@
   "permissions": {
     "allow": [
       "Bash(cat > *)",
-      "PowerShell(& \"C:\\\\Users\\\\Mount\\\\anaconda3\\\\envs\\\\GEE_Test\\\\python.exe\" \"C:\\\\Users\\\\Mount\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\c--Users-Mount-OneDrive-Documents-2025-webbased-modeling-GEETest\\\\a7d17d61-9ac0-42d0-a1ca-ccb9fef914d5\\\\scratchpad\\\\check_pr_codes.py\")"
+      "PowerShell(& \"C:\\\\Users\\\\Mount\\\\anaconda3\\\\envs\\\\GEE_Test\\\\python.exe\" \"C:\\\\Users\\\\Mount\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\c--Users-Mount-OneDrive-Documents-2025-webbased-modeling-GEETest\\\\a7d17d61-9ac0-42d0-a1ca-ccb9fef914d5\\\\scratchpad\\\\check_pr_codes.py\")",
+      "Bash(/c/Users/Mount/anaconda3/envs/GEE_Test/python.exe -c ' *)",
+      "Bash(QT_QPA_PLATFORM=offscreen /c/Users/Mount/anaconda3/envs/GEE_Test/python.exe -c ' *)"
     ],
     "additionalDirectories": [
       "C:\\Users\\Mount\\AppData\\Local\\Temp\\claude\\c--Users-Mount-OneDrive-Documents-2025-webbased-modeling-GEETest\\a7d17d61-9ac0-42d0-a1ca-ccb9fef914d5\\scratchpad"

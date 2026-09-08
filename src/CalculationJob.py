@@ -26,6 +26,7 @@ from ReceiverGrid import polar_grid, rectangular_grid
 from PropagationPaths import PropagationPaths
 from UniversalAttenuation import calculate_universal_attenuations
 import ISO9613
+import Nord2000
 from StudyArea_class import StudyArea, get_study_area_corners
 
 # =============================================================================
@@ -145,20 +146,19 @@ class CalculationJob:
         self.frequencies = self.siren_list[0].source_levels[0, :]
         
         # Select acoustic model
-        model_name = parameters.get('acoustic_model', 'ISO9613')
-        if model_name == 'ISO9613':
+        self.model_name = parameters.get('acoustic_model', 'ISO9613')
+        if self.model_name == 'ISO9613':
             self.model = ISO9613
-        elif model_name == 'Nord2000':
-            # self.model = Nord2000  # Future implementation
-            raise NotImplementedError("Nord2000 model not yet implemented")
+        elif self.model_name == 'Nord2000':
+            self.model = Nord2000
         else:
-            raise ValueError(f"Unknown acoustic model: {model_name}")
+            raise ValueError(f"Unknown acoustic model: {self.model_name}")
         
         print(f"\n{'='*70}")
         print(f"CALCULATION JOB INITIALIZED")
         print(f"{'='*70}")
         print(f"  Sirens: {len(self.siren_list)}")
-        print(f"  Model: {model_name}")
+        print(f"  Model: {self.model_name}")
         print(f"  Mode: {parameters.get('contour_mode', 'individual')}")
         print(f"  Frequencies: {self.frequencies} Hz")
         print(f"{'='*70}\n")
@@ -220,11 +220,12 @@ class CalculationJob:
             print(f"{'='*70}")
             self._generate_contours()
         
-        # 3. Save metadata
+        # 3. Save metadata - into the same folder the contours went into,
+        # so the two travel together (see save_metadata).
         print(f"\n{'='*70}")
         print("SAVING METADATA")
         print(f"{'='*70}")
-        self.save_metadata('.')
+        self.save_metadata(self.parameters.get('output_dir', 'contours'))
         
         print(f"\n{'='*70}")
         print("CALCULATION COMPLETE")
@@ -234,11 +235,19 @@ class CalculationJob:
 
     def save_metadata(self, output_dir='.'):
         """
-        Save calculation metadata to JSON file.
-        
+        Save a human-readable forensic-trail metadata file for this
+        calculation run: every input that went into the generated
+        contours - siren source spectra (the actual levels, not just a
+        filename reference), all calculation parameters, and where the
+        terrain/impedance data came from (data source + bounds + the exact
+        cached raster files used, not a full per-pixel/per-receiver dump -
+        those live in the referenced raster/terrain files themselves).
+
         Args:
-            output_dir: Directory to save metadata file
-        
+            output_dir: Directory to save metadata file - normally the same
+                folder the contours were written to (see execute()), so the
+                two travel together.
+
         Returns:
             Path to saved metadata file
         """
@@ -248,11 +257,11 @@ class CalculationJob:
         import os
         import platform
         import sys
-        
+
         # Generate unique calculation ID
         calc_id = str(uuid.uuid4())
         timestamp = datetime.now().isoformat()
-        
+
         metadata = {
             'calculation_id': calc_id,
             'timestamp': timestamp,
@@ -266,30 +275,92 @@ class CalculationJob:
                     'lat': s.lat,
                     'lon': s.lng,
                     'height_m': s.height_m,
-                    'siren_type': getattr(s, 'siren_type', 'Unknown')
+                    'siren_type': getattr(s, 'siren_type', 'Unknown'),
+                    'source_levels': {
+                        'frequencies_hz': [float(v) for v in s.source_levels[0, :]],
+                        'levels_db': [float(v) for v in s.source_levels[1, :]],
+                    },
                 } for s in self.siren_list
             ],
-            'study_area': {
-                'lower_left': self.study_area.lower_left,
-                'upper_right': self.study_area.upper_right
-            },
+            'terrain_and_impedance_data': self._describe_data_sources(),
             'system': {
                 'platform': platform.platform(),
                 'python_version': sys.version,
             }
         }
-        
+
         # Save to file
         filename = f"calculation_metadata_{calc_id[:8]}.json"
         filepath = os.path.join(output_dir, filename)
-        
+
         with open(filepath, 'w') as f:
             json.dump(metadata, f, indent=2)
-        
+
         self.metadata_file = filepath
         print(f"  ✓ Metadata saved to: {filepath}")
-        
+
         return filepath
+
+    def _describe_data_sources(self):
+        """
+        Summarizes where the terrain (elevation) and impedance data used in
+        this calculation came from: the study area's bounds, the raw
+        source (API endpoint + native resolution) it was fetched from, and
+        the specific cached raster file(s) actually used - a forensic
+        pointer back to the exact data, not a dump of every pixel/sample.
+        """
+        import os
+        from datetime import datetime
+
+        sa = self.study_area
+
+        def describe_raster(raster_key):
+            raster = sa.rasters.get(raster_key)
+            if raster is None:
+                return None
+            bounds = raster.get('bounds')
+            resolution = raster.get('resolution')
+            return {
+                'cached_file': raster.get('file_path'),
+                'resolution_m': list(resolution) if resolution is not None else None,
+                'shape_px': list(raster.get('shape')) if raster.get('shape') is not None else None,
+                'crs': str(raster.get('crs')) if raster.get('crs') is not None else None,
+                'bounds': {
+                    'left': bounds.left, 'bottom': bounds.bottom,
+                    'right': bounds.right, 'top': bounds.top,
+                } if bounds is not None else None,
+            }
+
+        lookup_csv = os.path.join('helper_files', 'NLCD_Impedance_Combined.csv')
+        impedance_keys = [k for k in ('IMP', 'IMP_NORD2000') if k in sa.rasters]
+
+        return {
+            'study_area_bounds_lon_lat': {
+                'lower_left': list(sa.lower_left),
+                'upper_right': list(sa.upper_right),
+            },
+            'elevation': {
+                'provider': 'USGS 3DEP',
+                'endpoint': getattr(sa.elevation_fetcher, 'base_url', None),
+                'native_resolution_m': getattr(sa.elevation_fetcher, 'resolution_m', None),
+                'raster': describe_raster('ELV'),
+            },
+            'land_cover': {
+                'provider': 'USGS NLCD (MRLC)',
+                'endpoint': getattr(sa.nlcd_fetcher, 'base_url', None),
+                'native_resolution_m': getattr(sa.nlcd_fetcher, 'resolution_m', None),
+            },
+            'impedance_lookup_table': {
+                'file': lookup_csv,
+                'last_modified': (
+                    datetime.fromtimestamp(os.path.getmtime(lookup_csv)).isoformat()
+                    if os.path.exists(lookup_csv) else None
+                ),
+            },
+            'impedance_rasters': {
+                key: describe_raster(key) for key in impedance_keys
+            },
+        }
 
     def _generate_contours(self):
         """Generate contour files using ContourLogic module."""
@@ -661,30 +732,50 @@ class CalculationJob:
         Aatm = universal['atmospheric']
 
         # 3. Model-specific attenuations
-        Agr = self.model.calculate_ground_attenuation(paths, siren.source_levels, self.parameters)
-        Ascreen_raw = self.model.calculate_screening(paths, siren.source_levels, self.parameters)
-        Amisc = self.model.calculate_miscellaneous(paths, siren.source_levels, self.parameters)
+        if self.model_name == 'Nord2000':
+            # CallNord returns one combined ground+screening+meteorological
+            # term as SPL relative to free field (per compro21.for's own
+            # doc comment), not as an attenuation - negative means quieter
+            # than free field (real screening loss, e.g. an intervening
+            # ridge), positive means louder (constructive interference).
+            # There's no separate ground-vs-screening split the way
+            # ISO 9613-2 has, so the whole term is treated as Ascreen and
+            # SUBTRACTED below to convert it into the same "more positive =
+            # more total loss" convention Adiv/Aatm/A_total already use.
+            Ascreen = self.model.calculate_excess_attenuation(paths, siren.source_levels, self.parameters)
+            Amisc = np.zeros_like(Ascreen)
+            A_total = Adiv + Aatm - Ascreen + Amisc
+        else:
+            Agr = self.model.calculate_ground_attenuation(paths, siren.source_levels, self.parameters)
+            Ascreen_raw = self.model.calculate_screening(paths, siren.source_levels, self.parameters)
+            Amisc = self.model.calculate_miscellaneous(paths, siren.source_levels, self.parameters)
 
-        # Apply ISO 9613-2 screening limit: Abar = max(0, Dz - Agr)
-        Ascreen = np.maximum(0, Ascreen_raw - Agr)
+            # Apply ISO 9613-2 screening limit: Abar = max(0, Dz - Agr)
+            Ascreen = np.maximum(0, Ascreen_raw - Agr)
 
-        # 4. Total attenuation
-        A_total = Adiv + Aatm + Agr + Ascreen + Amisc
+            # 4. Total attenuation
+            A_total = Adiv + Aatm + Agr + Ascreen + Amisc
 
         # 5. Received levels
         source_spectrum = siren.source_levels[1, :]
         received_levels = source_spectrum[np.newaxis, :] - A_total
 
-        # 6. Pre-calculate meteorological correction (vectorized)
-        C0 = self.parameters.get('meteorological_factor', 0)
-        src_hgt = paths.source.height_m
-        rec_heights = np.array([r.z_agl for r in receivers])
-        threshold_distances = 10 * (src_hgt + rec_heights)
-        Cmet_array = np.where(
-            paths.horizontal_distances <= threshold_distances,
-            0,
-            C0 * (1 - threshold_distances / paths.horizontal_distances)
-        )
+        # 6. Pre-calculate meteorological correction (vectorized).
+        # This is an ISO 9613-2-specific long-term correction - skip it for
+        # Nord2000, which already models meteorology directly (wind, dtdz,
+        # turbulence) inside the DLL call. Applying both would double-count it.
+        if self.model_name == 'Nord2000':
+            Cmet_array = np.zeros(total)
+        else:
+            C0 = self.parameters.get('meteorological_factor', 0)
+            src_hgt = paths.source.height_m
+            rec_heights = np.array([r.z_agl for r in receivers])
+            threshold_distances = 10 * (src_hgt + rec_heights)
+            Cmet_array = np.where(
+                paths.horizontal_distances <= threshold_distances,
+                0,
+                C0 * (1 - threshold_distances / paths.horizontal_distances)
+            )
 
         # 7. Store results in receivers
         # Report progress and check cancellation every 500 receivers.
