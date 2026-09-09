@@ -31,7 +31,8 @@ env/
 
 # PyCharm / IDE
 .idea/
-.vscode/
+**/.vscode/*
+!/.vscode/launch.json
 *.swp
 *.swo
 *~
@@ -56,7 +57,9 @@ Desktop.ini
 # Output directories - generated data
 FemaOut/
 GIS_out/
-RasterTest/
+# Not RasterTest/ itself - it has real .py scripts alongside generated
+# output; the generated .tif/__pycache__ content is already covered by
+# the global rules below.
 sensitivity_study_results/
 sensitivity_study_usgs/
 sensitivity_study_usgs_asheville/
@@ -66,9 +69,16 @@ test_census_api/
 cached_contours/
 _pycache_/
 
+# Auto-generated forensic-trail/validation reports (see CalculationJob.py's
+# save_metadata/save_validation_report) - regenerated every run, not source
+# data, even though they land in helper_files/ alongside real reference CSVs.
+/fema_compliant.geojson
+/fema_noncompliant.geojson
+/helper_files/Received_Levels_100ft.csv
+
 # Saved files and temporary data
 Saved files/
-tifffiles/
+tiffFiles/
 
 # GeoTIFF and raster files (usually large)
 *.tif
@@ -139,10 +149,12 @@ __pycache__/
 *.pyc
 *.pyo
 .conda/
-.claude
+**/.claude/*
+!/.claude/settings.json
 
 # IDE
-.vscode/
+**/.vscode/*
+!/.vscode/launch.json
 .idea/
 
 # Third-party vendor source - reference only, never committed
