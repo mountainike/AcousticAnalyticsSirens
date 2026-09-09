@@ -37,6 +37,46 @@ class CalculationCancelledException(Exception):
     """Exception raised when user cancels the calculation."""
     pass
 
+
+class _FlatReferenceStudyArea:
+    """
+    Stand-in for StudyArea, used only for the 100ft validation receiver
+    (see CalculationJob._create_validation_receiver /
+    _make_flat_reference_study_area). Provides flat terrain (no local
+    relief - constant elevation everywhere) and a constant reference
+    "soft" ground (G=1.0 / 200 Rayls, the NLCD 71 Grassland/Herbaceous
+    pairing from helper_files/NLCD_Impedance_Combined.csv), instead of
+    whatever real terrain/ground happens to be near this specific siren -
+    an ANSI S12.14-style idealized free-field reference measurement.
+    """
+
+    G_VALUE = 1.0
+    RAYLS_VALUE = 200.0
+
+    def __init__(self, flat_elevation_m: float):
+        self.flat_elevation_m = flat_elevation_m
+        # Only used for 'key in study_area.rasters' membership checks.
+        self.rasters = {'ELV': {}, 'IMP': {}, 'IMP_NORD2000': {}}
+
+    def get_value_at_point(self, lat, lon, key):
+        return self.flat_elevation_m
+
+    def batch_sample_points(self, coords, key):
+        return np.full(len(coords), self.flat_elevation_m)
+
+    def batch_line_samples(self, src, receiver_tuples, n_samples, key):
+        n = len(receiver_tuples)
+        if key == 'ELV':
+            return np.full((n, n_samples), self.flat_elevation_m)
+        elif key == 'IMP':
+            return np.full((n, n_samples), self.G_VALUE)
+        elif key == 'IMP_NORD2000':
+            return np.full((n, n_samples), self.RAYLS_VALUE)
+        raise ValueError(f"Unexpected raster key for validation reference ground: {key}")
+
+    def ensure_nord2000_impedance_raster(self):
+        pass  # No real raster to build - batch_line_samples already returns a constant.
+
 # =============================================================================
 # FREQUENCY WEIGHTING CONSTANTS
 # =============================================================================
@@ -226,11 +266,18 @@ class CalculationJob:
         print("SAVING METADATA")
         print(f"{'='*70}")
         self.save_metadata(self.parameters.get('output_dir', 'contours'))
-        
+
+        # 4. Save the 100ft validation report - a per-siren spot check
+        # against rated source levels, regenerated (overwritten) every run.
+        print(f"\n{'='*70}")
+        print("SAVING 100FT VALIDATION REPORT")
+        print(f"{'='*70}")
+        self.save_validation_report()
+
         print(f"\n{'='*70}")
         print("CALCULATION COMPLETE")
         print(f"{'='*70}\n")
-        
+
         return self.receivers
 
     def save_metadata(self, output_dir='.'):
@@ -361,6 +408,66 @@ class CalculationJob:
                 key: describe_raster(key) for key in impedance_keys
             },
         }
+
+    def save_validation_report(self, output_dir='helper_files', filename='Received_Levels_100ft.csv'):
+        """
+        Write a single CSV showing each siren's received 1/3 octave band
+        levels at the 100ft validation receiver (see
+        _create_validation_receiver()) - a quick spot check of the
+        calculation against each siren's rated source levels. Overwrites
+        the same file every run (not one-per-run like save_metadata),
+        since this is meant to reflect only the most recent calculation.
+
+        Args:
+            output_dir: Directory to save the report to.
+            filename: Fixed filename - always the same, so this always
+                overwrites rather than accumulating one file per run.
+
+        Returns:
+            Path to the saved report, or None if no validation receivers
+            were found (e.g. execute() raised before finishing a mode).
+        """
+        import csv
+        import os
+        from datetime import datetime
+
+        validation_receivers = [
+            r for r in (self.receivers or [])
+            if r.id and r.id.startswith('validation_') and r.spectrum is not None
+        ]
+        if not validation_receivers:
+            print("  No validation receivers with results - skipping report")
+            return None
+
+        # All receivers share the same frequency grid (validated in __init__).
+        frequencies = validation_receivers[0].frequencies
+        if frequencies is None:
+            frequencies = self.frequencies
+
+        os.makedirs(output_dir, exist_ok=True)
+        filepath = os.path.join(output_dir, filename)
+
+        with open(filepath, 'w', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow([
+                f"Generated {datetime.now().isoformat()} | "
+                f"Acoustic Model: {self.parameters.get('acoustic_model', 'ISO9613')} | "
+                f"Reference distance: 100 ft (30.48 m)"
+            ])
+            writer.writerow(
+                ['Siren Name'] + [f"{f:g} Hz" for f in frequencies] + ['dBA', 'dBC']
+            )
+            for r in validation_receivers:
+                siren_name = r.name[:-len(' Validation')] if r.name and r.name.endswith(' Validation') else r.name
+                writer.writerow(
+                    [siren_name]
+                    + [f"{v:.1f}" for v in r.spectrum]
+                    + [f"{r.dBA:.1f}" if r.dBA is not None else '',
+                       f"{r.dBC:.1f}" if r.dBC is not None else '']
+                )
+
+        print(f"  ✓ Validation report saved to: {filepath}")
+        return filepath
 
     def _generate_contours(self):
         """Generate contour files using ContourLogic module."""
@@ -516,16 +623,23 @@ class CalculationJob:
                     user_receivers.append(receiver)
                 print(f"  Created {len(user_receivers)} user receivers")
             
-            # 4. Combine all receivers for this siren
-            siren_receivers = grid + [validation] + user_receivers
-            
-            # 5. Calculate
+            # 4. Calculate grid + user receivers over the real terrain
             print(f"\n  Calculating acoustic levels...")
-            self._calculate(siren, siren_receivers)
-            
+            non_validation_receivers = grid + user_receivers
+            self._calculate(siren, non_validation_receivers)
+
+            # 4b. Calculate the validation receiver separately, over flat
+            # reference ground (see _create_validation_receiver) - not the
+            # real terrain used above.
+            flat_study_area = self._make_flat_reference_study_area(siren)
+            self._calculate(siren, [validation], study_area=flat_study_area)
+
+            # 5. Combine all receivers for this siren
+            siren_receivers = non_validation_receivers + [validation]
+
             # 6. Store mapping for contour generation
-            self.receivers_by_siren[siren.id] = siren_receivers  
-            
+            self.receivers_by_siren[siren.id] = siren_receivers
+
             # 7. Collect all
             all_receivers.extend(siren_receivers)
             
@@ -626,9 +740,11 @@ class CalculationJob:
             print(f"    {siren.name}: {len(in_range):,} receivers in range, {skipped:,} skipped")
             self._calculate(siren, in_range + user_receivers)
 
-            # Calculate validation for THIS siren only (no accumulation)
+            # Calculate validation for THIS siren only (no accumulation),
+            # over flat reference ground (see _create_validation_receiver).
             val_receiver = validation_receivers[i - 1]
-            self._calculate(siren, [val_receiver])
+            flat_study_area = self._make_flat_reference_study_area(siren)
+            self._calculate(siren, [val_receiver], study_area=flat_study_area)
         
         # 5. Collect all receivers
         all_receivers = grid + validation_receivers + user_receivers
@@ -661,11 +777,13 @@ class CalculationJob:
         
         all_receivers = []
         
-        # 1. Create and calculate validation receivers
+        # 1. Create and calculate validation receivers, over flat reference
+        # ground (see _create_validation_receiver).
         print(f"\n  Creating validation receivers...")
         for siren in self.siren_list:
             validation = self._create_validation_receiver(siren)
-            self._calculate(siren, [validation])
+            flat_study_area = self._make_flat_reference_study_area(siren)
+            self._calculate(siren, [validation], study_area=flat_study_area)
             all_receivers.append(validation)
         print(f"  Calculated {len(self.siren_list)} validation receivers")
         
@@ -700,14 +818,21 @@ class CalculationJob:
     # CORE CALCULATION
     # =========================================================================
     
-    def _calculate(self, siren, receivers: List[Receiver]):
+    def _calculate(self, siren, receivers: List[Receiver], study_area=None):
         """
         Core calculation routine for one siren and a set of receivers.
 
         Args:
             siren: Siren object
             receivers: List of Receiver objects to calculate
+            study_area: Terrain/impedance source to use - defaults to
+                self.study_area (the real terrain). Validation receivers
+                pass a _FlatReferenceStudyArea instead (see
+                _make_flat_reference_study_area) to get an idealized,
+                flat/soft reference measurement instead of whatever real
+                terrain happens to be near this siren.
         """
+        study_area = study_area if study_area is not None else self.study_area
         total = len(receivers)
 
         # Check for cancellation before starting expensive work
@@ -715,7 +840,7 @@ class CalculationJob:
             raise CalculationCancelledException("Calculation cancelled by user")
 
         # 1. Create propagation paths (vectorized)
-        paths = PropagationPaths(siren, receivers, self.study_area, n_samples=100)
+        paths = PropagationPaths(siren, receivers, study_area, n_samples=100)
         paths.precompute_all()
 
         # Check again after the longest single blocking call
@@ -899,44 +1024,44 @@ class CalculationJob:
     def _create_validation_receiver(self, siren) -> Receiver:
         """
         Create a validation receiver at reference distance from siren.
-        
-        Creates a receiver at 100 feet (30.48m) due east of the siren,
-        at the same MSL height as the siren (for validation testing).
-        
+
+        An ANSI S12.14-style idealized free-field reference point: 100 feet
+        (30.48m) due east of the siren, at exactly the same MSL height as
+        the siren (not a pedestrian ear-height receiver). Always calculated
+        over flat, constant reference ground (see
+        _make_flat_reference_study_area / _FlatReferenceStudyArea), not the
+        real terrain/impedance near this siren - so z_agl is simply the
+        siren's own height (with flat ground under both, that alone makes
+        receiver MSL == siren MSL).
+
         Args:
             siren: Siren object
-        
+
         Returns:
             Receiver object positioned for validation
         """
         ref_distance_m = 30.48  # 100 feet
-        
+
         # Calculate position 100 feet due east
         siren_point = Point(siren.lat, siren.lng)
         test_location = geodesic(meters=ref_distance_m).destination(siren_point, 90)
-        
-        # Get ground elevation at validation point
-        ground_elev = self.study_area.get_value_at_point(
-            test_location.latitude, 
-            test_location.longitude, 
-            'ELV'
-        )
-        
-        # Get siren ground elevation
-        siren_ground_elev = self.study_area.get_value_at_point(
-            siren.lat, 
-            siren.lng, 
-            'ELV'
-        )
-        
-        # Calculate z_agl to match siren's MSL height
-        siren_msl = siren_ground_elev + siren.height_m
-        z_agl = siren_msl - ground_elev
-        
+
         return Receiver(
             lat=test_location.latitude,
             lon=test_location.longitude,
-            z_agl=z_agl,
+            z_agl=siren.height_m,
             name=f"{siren.name} Validation",
             id=f"validation_{siren.id}"
         )
+
+    def _make_flat_reference_study_area(self, siren) -> _FlatReferenceStudyArea:
+        """
+        Build the flat/soft reference ground stand-in for siren's
+        validation receiver (see _FlatReferenceStudyArea). Flat elevation
+        is pinned to the siren's own real ground elevation (from the real
+        study area), so MSL numbers stay physically sensible - only the
+        local relief and ground type between siren and the validation
+        point are idealized away, not the site's general elevation.
+        """
+        siren_ground_elev = self.study_area.get_value_at_point(siren.lat, siren.lng, 'ELV')
+        return _FlatReferenceStudyArea(siren_ground_elev)
