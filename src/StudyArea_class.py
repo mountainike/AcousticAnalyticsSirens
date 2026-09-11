@@ -90,15 +90,20 @@ class StudyArea:
     - US Census Bureau for population density (10m rasterized)
     """
         
-    def __init__(self, lower_left, upper_right, calcFoliage=False, calcCensus=False):
+    def __init__(self, lower_left, upper_right, calcFoliage=False, calcCensus=False,
+                 impedance_preset='recommended'):
         """
         Initializes the StudyArea and loads all rasters into memory.
-        
+
         Args:
             lower_left: Tuple (lon, lat) for southwest corner
             upper_right: Tuple (lon, lat) for northeast corner
             calcFoliage: Boolean, whether to load tree canopy data
             calcCensus: Boolean, whether to load census population density data
+            impedance_preset: Name of the ground-impedance preset (see
+                helper_files/impedance_presets/ and ImpedancePresetDialog) to
+                translate NLCD land-cover into G (ISO9613) / flow resistivity
+                (Nord2000) values. Defaults to the built-in 'recommended' preset.
         """
         center_lat = (lower_left[1] + upper_right[1]) / 2
         center_lon = (lower_left[0] + upper_right[0]) / 2
@@ -110,6 +115,7 @@ class StudyArea:
         self.lower_left = lower_left
         self.upper_right = upper_right
         self.center = center
+        self.impedance_preset = impedance_preset
 
         # Initialize data fetchers
         self.elevation_fetcher = USGSElevationFetcher(cache_dir=self.localPath)
@@ -123,7 +129,7 @@ class StudyArea:
         self._init_elevation_raster()
         
         # Initialize impedance raster (30m NLCD)
-        impedance_map = self._load_nlcd_impedance_map()
+        impedance_map = self._load_nlcd_impedance_map(csv_filename=self._impedance_preset_csv_filename())
         self._init_impedance_raster(impedance_map)
         
         # Initialize foliage rasters if requested
@@ -270,9 +276,17 @@ class StudyArea:
         if 'IMP_NORD2000' in self.rasters:
             return
         impedance_map = self._load_nlcd_impedance_map(
+            csv_filename=self._impedance_preset_csv_filename(),
             value_column='Flow Resistivity (Rayls, Nord2000)'
         )
         self._init_impedance_raster(impedance_map, raster_key='IMP_NORD2000', default_value=200.0)
+
+    def _impedance_preset_csv_filename(self) -> str:
+        """Relative-to-helper_files/ path of the active ground-impedance
+        preset CSV (see ImpedancePresetDialog) - passed as _load_nlcd_impedance_map's
+        csv_filename, which joins it onto helper_files/ itself."""
+        import os
+        return os.path.join('impedance_presets', f'{self.impedance_preset}.csv')
 
     def _init_tree_canopy_raster(self):
         """

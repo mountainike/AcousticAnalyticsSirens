@@ -27,6 +27,7 @@ from SirenProgressDialog import run_siren_calculation_with_progress
 from AmbientNoiseClass import AmbientRegion
 from ContourLevelsDialog import ContourLevelsDialog
 from ExportContoursDialog import ExportContoursDialog
+from ImpedancePresetDialog import ImpedancePresetDialog
 from KmlExport import write_kml
 import ContourColorScale
 
@@ -206,6 +207,7 @@ class SirenAnalysisApp(QMainWindow):
         self.combined_contour = None  # Storage for combined contour object # Stores Siren class in a list
         self.fema_contour = None  # Dedicated 60/70 dBC contour, independent of display levels
         self.last_metadata_file = None  # Forensic-trail JSON from the most recent calculation - copied alongside exported contours, see _export_selected_contours
+        self.active_impedance_preset = 'recommended'  # Ground impedance preset name - see ImpedancePresetDialog / Data Sources menu
         self.siren_data = {} # Stores dictionary representations for JS sync
         self.contour_levels_colors = list(ContourColorScale.TRAFFIC_LIGHT)  # [(level, hex_color), ...]
 
@@ -1057,7 +1059,8 @@ class SirenAnalysisApp(QMainWindow):
             'contour_levels': [level for level, _ in self.contour_levels_colors],
             'level_colors': dict(self.contour_levels_colors),
             'metric': 'dBC',
-            'output_dir': 'cached_contours'  # ADD THIS (optional - where to save files)
+            'output_dir': 'cached_contours',  # ADD THIS (optional - where to save files)
+            'impedance_preset': self.active_impedance_preset,
         }
 
         if acoustic_model == 'ISO9613':
@@ -1574,6 +1577,27 @@ class SirenAnalysisApp(QMainWindow):
             base_map_group.addAction(action)
             base_map_menu.addAction(action)
             self.base_map_actions[type_id] = action
+
+        # Data Sources Menu - ground impedance preset editor now; a future
+        # "Online Data Sources..." item (alternate elevation/land-cover
+        # providers - see TODO.txt) belongs here too.
+        data_sources_menu = menubar.addMenu("&Data Sources")
+
+        ground_impedance_action = QAction("&Ground Impedance...", self)
+        ground_impedance_action.setStatusTip("Edit the NLCD land-cover to G/flow-resistivity translation table")
+        ground_impedance_action.triggered.connect(self._open_impedance_preset_dialog)
+        data_sources_menu.addAction(ground_impedance_action)
+
+    def _open_impedance_preset_dialog(self):
+        """Opens the ground impedance preset editor (Data Sources menu)."""
+        dialog = ImpedancePresetDialog(
+            self,
+            presets_dir=os.path.join('helper_files', 'impedance_presets'),
+            active_preset_name=self.active_impedance_preset
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.active_impedance_preset = dialog.get_active_preset_name()
+            self.update_status(f"Active ground impedance preset: {self.active_impedance_preset}")
 
     def _set_base_map_type(self, type_id):
         """Switches the map's base layer (roadmap/satellite/terrain/OSM)."""
@@ -2286,6 +2310,7 @@ class SirenAnalysisApp(QMainWindow):
             'nord2000_z0_m': float(self.nord2000_z0_input.value()),
             'nord2000_cv2': float(self.nord2000_cv2_input.value()),
             'nord2000_ct2': float(self.nord2000_ct2_input.value()),
+            'active_impedance_preset': self.active_impedance_preset,
         }
         
         # Create the case data structure
@@ -2379,6 +2404,7 @@ class SirenAnalysisApp(QMainWindow):
         self.nord2000_z0_input.setValue(float(parameters.get("nord2000_z0_m", 0.1)))
         self.nord2000_cv2_input.setValue(float(parameters.get("nord2000_cv2", 0.12)))
         self.nord2000_ct2_input.setValue(float(parameters.get("nord2000_ct2", 0.008)))
+        self.active_impedance_preset = parameters.get("active_impedance_preset", "recommended")
 
         # Restore contour mode
         contour_mode = parameters.get("contour_mode", "individual")
@@ -2437,6 +2463,7 @@ class SirenAnalysisApp(QMainWindow):
         self.nord2000_z0_input.setValue(0.1)
         self.nord2000_cv2_input.setValue(0.12)
         self.nord2000_ct2_input.setValue(0.008)
+        self.active_impedance_preset = 'recommended'
 
     def _send_siren_types_to_js(self, ok):
     #Sends the loaded siren types to JavaScript after the page loads.

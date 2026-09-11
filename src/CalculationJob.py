@@ -170,8 +170,11 @@ class CalculationJob:
         Raises:
             ValueError: If sirens have mismatched frequency arrays
         """
-        LL_COORD, UR_COORD = get_study_area_corners(siren_list) 
-        self.study_area = StudyArea(LL_COORD, UR_COORD)
+        LL_COORD, UR_COORD = get_study_area_corners(siren_list)
+        self.study_area = StudyArea(
+            LL_COORD, UR_COORD,
+            impedance_preset=parameters.get('impedance_preset', 'recommended')
+        )
         self.siren_list = siren_list
         self.parameters = parameters
         self.combined_contour = None
@@ -378,8 +381,14 @@ class CalculationJob:
                 } if bounds is not None else None,
             }
 
-        lookup_csv = os.path.join('helper_files', 'NLCD_Impedance_Combined.csv')
+        lookup_csv = os.path.join('helper_files', sa._impedance_preset_csv_filename())
         impedance_keys = [k for k in ('IMP', 'IMP_NORD2000') if k in sa.rasters]
+
+        lookup_table = None
+        if os.path.exists(lookup_csv):
+            import csv
+            with open(lookup_csv, encoding='utf-8-sig', newline='') as f:
+                lookup_table = list(csv.DictReader(f))
 
         return {
             'study_area_bounds_lon_lat': {
@@ -398,11 +407,17 @@ class CalculationJob:
                 'native_resolution_m': getattr(sa.nlcd_fetcher, 'resolution_m', None),
             },
             'impedance_lookup_table': {
+                'preset_name': sa.impedance_preset,
                 'file': lookup_csv,
                 'last_modified': (
                     datetime.fromtimestamp(os.path.getmtime(lookup_csv)).isoformat()
                     if os.path.exists(lookup_csv) else None
                 ),
+                # Full NLCD code -> (G, Rayls, Description) table embedded
+                # directly (not just a file pointer) - small enough (~30
+                # rows) to be a self-contained forensic record even if the
+                # preset file is later edited or deleted.
+                'table': lookup_table,
             },
             'impedance_rasters': {
                 key: describe_raster(key) for key in impedance_keys
