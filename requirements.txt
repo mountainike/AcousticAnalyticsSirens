@@ -1,0 +1,39 @@
+# GEETest dependencies, pinned to the versions verified working in this
+# project's own development environment (Python 3.12.11).
+#
+# Generated from actual imports across src/*.py (not a full `pip freeze`
+# dump - see environment.yml for how to install this) - excludes packages
+# only touched by dead/unfinished code (FoliageArea_class.py's unused
+# earthengine-api/google-cloud imports, RasterManager.py - see TODO.txt).
+#
+# Not covered here: the Nord2000 Fortran driver (fortran/nord2000_driver/)
+# is a separate, compiled prerequisite - see fortran/nord2000_driver/build.bat
+# and its own README, not a Python package.
+
+# GUI framework (app.py, bridge.py) - includes the embedded web map view.
+PyQt6==6.10.0
+PyQt6-WebEngine==6.10.0
+
+# Numerical / data handling
+numpy==2.3.4
+pandas==2.3.3
+scipy==1.16.2
+
+# Geospatial - vector geometry, raster I/O, projections, distance calcs
+geopandas==1.1.1
+shapely==2.1.2
+rasterio==1.4.3
+pyproj==3.7.2
+fiona==1.10.1
+# geopandas' default vector I/O engine (GeoJSON/Shapefile/KML read-write) -
+# not imported by name anywhere in src/, but load-bearing: see
+# KmlExport.py's docstring for why its exact driver behavior matters here.
+pyogrio==0.11.1
+geopy==2.4.1
+
+# Contour generation (ContourLogic.py: marching-squares polygon extraction)
+matplotlib==3.10.7
+scikit-image==0.25.2
+
+# USGS 3DEP / NLCD data fetching (USGSElevationFetcher.py, NLCDFetcher.py)
+requests==2.32.5

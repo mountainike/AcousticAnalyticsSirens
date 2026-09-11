@@ -1,0 +1,17 @@
+# Conda environment for GEETest.
+#
+# Create with:   conda env create -f environment.yml
+# Activate with: conda activate GEETest
+#
+# This just pins the Python version via conda and installs everything else
+# from requirements.txt via pip - the packages here (rasterio, fiona,
+# geopandas, PyQt6, etc.) all install cleanly from PyPI wheels on Windows
+# today, so there's no need to hunt for conda-forge-specific builds/channels.
+name: GEETest
+channels:
+  - defaults
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+    - -r requirements.txt
