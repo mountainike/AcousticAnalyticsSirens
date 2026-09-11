@@ -1,32 +1,32 @@
 NLCD Classification,G (ISO9613),"Flow Resistivity (Rayls, Nord2000)",Description
-0,1,200,"No data [Flow Resistivity: default, not in source table - REVIEW]"
-1,1,200,"No data value, Alaska zones only [G: default, not in current table - REVIEW]"
-11,1,200,"All areas of open water, generally with less than 25% cover or vegetation or soil"
-12,1,200,"All areas characterized by a perennial cover of ice and/or snow, generally greater than 25% of total cover. [G: SoundPLAN/CadnaA table gives 0.0, or 1.0 if loose snow - judgment call, treated as compacted/glacial ice]"
-21,1,200,"Developed, Open Space - mostly vegetation (lawn grasses), impervious surfaces <20% of total cover. [G: midpoint of SoundPLAN/CadnaA range 0.5-0.8]"
-22,1,200,"Developed, Low Intensity - mixture of constructed materials and vegetation, impervious 20-49% of total cover."
-23,1,200,"Developed, Medium Intensity - mixture of constructed materials and vegetation, impervious 50-79% of total cover. [G: midpoint of SoundPLAN/CadnaA range 0.2-0.3]"
-24,1,200,"Developed, High Intensity - highly developed, impervious 80-100% of total cover."
-31,1,200,"Barren areas of bedrock, desert pavement, scarps, talus, slides, volcanic material, glacial debris, sand dunes, strip mines, gravel pits. [G: midpoint of SoundPLAN/CadnaA range 0.0-0.2]"
-32,1,200,"Unconsolidated Shore - silt, sand, or gravel subject to inundation and redistribution by water. [G: default, not in current table - REVIEW]"
-41,1,200,Deciduous Forest
-42,1,200,Evergreen Forest
-43,1,200,Mixed Forest
-51,1,200,"Dwarf Scrub - Alaska only, shrubs less than 20cm tall. [G: default, not in current table - REVIEW]"
-52,1,200,Shrub/Scrub [G: midpoint of SoundPLAN/CadnaA range 0.8-1.0]
-71,1,200,Grassland/Herbaceous
-72,1,200,"Sedge/Herbaceous - Alaska only. [G: default, not in current table - REVIEW]"
-73,1,200,"Lichens - Alaska only. [G: default, not in current table - REVIEW]"
-74,1,200,"Moss - Alaska only. [G: default, not in current table - REVIEW]"
-81,1,200,Pasture/Hay
-82,1,200,"Cultivated Crops [G: SoundPLAN/CadnaA table gives 1.0, or 0.8 if tilled - judgment call, treated as tilled]"
-90,1,200,Woody Wetlands [G: midpoint of SoundPLAN/CadnaA range 0.5-0.8]
-91,1,200,"Palustrine Forested Wetland [G: default, not in current table - REVIEW]"
-92,1,200,"Palustrine Scrub/Shrub Wetland [G: default, not in current table - REVIEW]"
-93,1,200,"Estuarine Forested Wetland [G: default, not in current table - REVIEW]"
-94,1,200,"Estuarine Scrub/Shrub Wetland [G: default, not in current table - REVIEW]"
-95,1,200,Emergent Herbaceous Wetlands
-96,1,200,"Palustrine Emergent Wetland (Persistent) [G: default, not in current table - REVIEW]"
-97,1,200,"Estuarine Emergent Wetland [G: default, not in current table - REVIEW]"
-98,1,200,"Palustrine Aquatic Bed [G: default, not in current table - REVIEW]"
-99,1,200,"Estuarine Aquatic Bed [G: default, not in current table - REVIEW]"
+0,0.0,200,"No data [Flow Resistivity: default, not in source table - REVIEW]"
+1,0.5,200,"No data value, Alaska zones only [G: default, not in current table - REVIEW]"
+11,0.0,100000,"All areas of open water, generally with less than 25% cover or vegetation or soil"
+12,0.0,50,"All areas characterized by a perennial cover of ice and/or snow, generally greater than 25% of total cover. [G: SoundPLAN/CadnaA table gives 0.0, or 1.0 if loose snow - judgment call, treated as compacted/glacial ice]"
+21,0.65,200,"Developed, Open Space - mostly vegetation (lawn grasses), impervious surfaces <20% of total cover. [G: midpoint of SoundPLAN/CadnaA range 0.5-0.8]"
+22,0.5,300,"Developed, Low Intensity - mixture of constructed materials and vegetation, impervious 20-49% of total cover."
+23,0.25,5000,"Developed, Medium Intensity - mixture of constructed materials and vegetation, impervious 50-79% of total cover. [G: midpoint of SoundPLAN/CadnaA range 0.2-0.3]"
+24,0.0,10000,"Developed, High Intensity - highly developed, impervious 80-100% of total cover."
+31,0.1,100000,"Barren areas of bedrock, desert pavement, scarps, talus, slides, volcanic material, glacial debris, sand dunes, strip mines, gravel pits. [G: midpoint of SoundPLAN/CadnaA range 0.0-0.2]"
+32,0.5,30,"Unconsolidated Shore - silt, sand, or gravel subject to inundation and redistribution by water. [G: default, not in current table - REVIEW]"
+41,1.0,70,Deciduous Forest
+42,1.0,70,Evergreen Forest
+43,1.0,70,Mixed Forest
+51,0.5,200,"Dwarf Scrub - Alaska only, shrubs less than 20cm tall. [G: default, not in current table - REVIEW]"
+52,0.9,200,"Shrub/Scrub [G: midpoint of SoundPLAN/CadnaA range 0.8-1.0]"
+71,1.0,200,Grassland/Herbaceous
+72,0.5,200,"Sedge/Herbaceous - Alaska only. [G: default, not in current table - REVIEW]"
+73,0.5,10000,"Lichens - Alaska only. [G: default, not in current table - REVIEW]"
+74,0.5,70,"Moss - Alaska only. [G: default, not in current table - REVIEW]"
+81,1.0,200,Pasture/Hay
+82,0.8,200,"Cultivated Crops [G: SoundPLAN/CadnaA table gives 1.0, or 0.8 if tilled - judgment call, treated as tilled]"
+90,0.65,100000,"Woody Wetlands [G: midpoint of SoundPLAN/CadnaA range 0.5-0.8]"
+91,0.5,100000,"Palustrine Forested Wetland [G: default, not in current table - REVIEW]"
+92,0.5,100000,"Palustrine Scrub/Shrub Wetland [G: default, not in current table - REVIEW]"
+93,0.5,100000,"Estuarine Forested Wetland [G: default, not in current table - REVIEW]"
+94,0.5,100000,"Estuarine Scrub/Shrub Wetland [G: default, not in current table - REVIEW]"
+95,0.5,100000,Emergent Herbaceous Wetlands
+96,0.5,100000,"Palustrine Emergent Wetland (Persistent) [G: default, not in current table - REVIEW]"
+97,0.5,100000,"Estuarine Emergent Wetland [G: default, not in current table - REVIEW]"
+98,0.5,100000,"Palustrine Aquatic Bed [G: default, not in current table - REVIEW]"
+99,0.5,100000,"Estuarine Aquatic Bed [G: default, not in current table - REVIEW]"
