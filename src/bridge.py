@@ -4,10 +4,15 @@ from PyQt6.QtCore import QObject, pyqtSlot, pyqtSignal
 # --- PyQt/JavaScript Communication Bridge ---
 # This class acts as the Python side of the communication bridge.
 class WebChannelBridge(QObject):
-    # Signals (Python -> JavaScript): Python uses these to send commands/data to the map
-    sirenListUpdated = pyqtSignal(str)
+    # Signals (Python -> JavaScript): Python uses these to send commands/data to the map.
+    # sirenListUpdated/statusUpdated used to be declared here too, but each
+    # was immediately shadowed by an identically-named @pyqtSlot method
+    # below (JS -> Python is the direction those two actually use) - the
+    # signal declarations were dead code (nothing ever called .emit() on
+    # them) and a landmine for anyone who later tried to, since a slot
+    # doesn't need a same-named signal to work. Removed; see git history
+    # if a genuine Python -> JS push under a new name is ever needed.
     contextMenuRequested = pyqtSignal(str, float, float, str)
-    statusUpdated = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
