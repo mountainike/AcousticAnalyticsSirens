@@ -277,6 +277,15 @@ class CalculationJob:
         print(f"{'='*70}")
         self.save_validation_report()
 
+        # 5. Save analysis point results (if any were supplied via
+        # user_locations) - colocated with this run's contours/metadata,
+        # not overwritten each run like the validation report above, since
+        # these are a real deliverable rather than a quick sanity check.
+        print(f"\n{'='*70}")
+        print("SAVING ANALYSIS POINT RESULTS")
+        print(f"{'='*70}")
+        self.save_analysis_point_report(self.parameters.get('output_dir', 'contours'))
+
         print(f"\n{'='*70}")
         print("CALCULATION COMPLETE")
         print(f"{'='*70}\n")
@@ -482,6 +491,96 @@ class CalculationJob:
                 )
 
         print(f"  ✓ Validation report saved to: {filepath}")
+        return filepath
+
+    def save_analysis_point_report(self, output_dir='.', filename='Analysis_Point_Results.csv'):
+        """
+        Write a CSV of every user-defined analysis point's results (dBA/dBC/
+        dBZ and the full 1/3 octave band spectrum), alongside its location
+        and AGL height - see execute()'s 'user_locations' parameter.
+
+        In individual mode each named point gets one Receiver per siren
+        (see _execute_individual()'s per-siren duplication), so this writes
+        one row per (point, siren) pair with a Siren column identifying
+        which; in combined mode there's a single shared Receiver per point,
+        so one row per point.
+
+        Unlike save_validation_report() (a fixed-filename sanity check that
+        overwrites every run), this is colocated with that run's own
+        contours/metadata under output_dir, since analysis-point results
+        are a real deliverable, not a quick spot check.
+
+        Args:
+            output_dir: Directory to save the report to (normally the same
+                folder this run's contours/metadata went into).
+            filename: Fixed filename within output_dir.
+
+        Returns:
+            Path to the saved report, or None if no analysis points had
+            results (e.g. no user_locations were supplied this run).
+        """
+        import csv
+        import os
+        from datetime import datetime
+
+        analysis_receivers = [
+            r for r in (self.receivers or [])
+            if r.name is not None and not (r.id and r.id.startswith('validation_'))
+            and r.spectrum is not None
+        ]
+        if not analysis_receivers:
+            print("  No analysis point receivers with results - skipping report")
+            return None
+
+        frequencies = analysis_receivers[0].frequencies
+        if frequencies is None:
+            frequencies = self.frequencies
+
+        mode = self.parameters.get('contour_mode', 'individual')
+        # In individual mode, each point's Receiver.id embeds the siren's id
+        # (see _execute_individual()) - resolve that back to a readable name.
+        siren_id_to_name = {s.id: s.name for s in self.siren_list}
+
+        def resolve_siren_name(receiver):
+            if mode != 'individual' or not receiver.id:
+                return ''
+            for siren_id, siren_name in siren_id_to_name.items():
+                if receiver.id == f"{receiver.name}_{siren_id}":
+                    return siren_name
+            return ''
+
+        os.makedirs(output_dir, exist_ok=True)
+        filepath = os.path.join(output_dir, filename)
+
+        with open(filepath, 'w', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow([
+                f"Generated {datetime.now().isoformat()} | "
+                f"Acoustic Model: {self.parameters.get('acoustic_model', 'ISO9613')} | "
+                f"Contour Mode: {mode}"
+            ])
+            header = ['Point Name']
+            if mode == 'individual':
+                header.append('Siren')
+            header += (['Latitude', 'Longitude', 'AGL Height (m)']
+                       + [f"{f:g} Hz" for f in frequencies]
+                       + ['dBA', 'dBC', 'dBZ'])
+            writer.writerow(header)
+
+            for r in analysis_receivers:
+                row = [r.name]
+                if mode == 'individual':
+                    row.append(resolve_siren_name(r))
+                row += [f"{r.lat:.6f}", f"{r.lon:.6f}", f"{r.z_agl:.2f}"]
+                row += [f"{v:.1f}" for v in r.spectrum]
+                row += [
+                    f"{r.dBA:.1f}" if r.dBA is not None else '',
+                    f"{r.dBC:.1f}" if r.dBC is not None else '',
+                    f"{r.dBZ:.1f}" if r.dBZ is not None else '',
+                ]
+                writer.writerow(row)
+
+        print(f"  ✓ Analysis point results saved to: {filepath}")
         return filepath
 
     def _generate_contours(self):
@@ -890,8 +989,16 @@ class CalculationJob:
             Ascreen_raw = self.model.calculate_screening(paths, siren.source_levels, self.parameters)
             Amisc = self.model.calculate_miscellaneous(paths, siren.source_levels, self.parameters)
 
-            # Apply ISO 9613-2 screening limit: Abar = max(0, Dz - Agr)
-            Ascreen = np.maximum(0, Ascreen_raw - Agr)
+            # Apply ISO 9613-2 screening combination: Abar = max(0, Dz - Agr)
+            # only when Agr > 0 - per ISO/TR 17534-3:2015 5.5, this formula
+            # must NOT be applied with Agr < 0 (reflecting ground), since
+            # subtracting a negative Agr would inflate Abar and "dupe a
+            # barrier attenuation" that isn't real. When Agr <= 0, Abar is
+            # just max(0, Dz). Same rule for both 1996 and 2024 (the 2024
+            # spec's A_bar combining step is unchanged from 1996).
+            Ascreen = np.where(Agr > 0,
+                                np.maximum(0, Ascreen_raw - Agr),
+                                np.maximum(0, Ascreen_raw))
 
             # 4. Total attenuation
             A_total = Adiv + Aatm + Agr + Ascreen + Amisc
@@ -931,23 +1038,34 @@ class CalculationJob:
 
             new_spectrum = received_levels[i, :]
 
-            is_combined_mode = self.parameters.get('contour_mode') in ['combined_max', 'combined_sum']
+            contour_mode = self.parameters.get('contour_mode')
 
-            if is_combined_mode and receiver.spectrum is not None:
+            if contour_mode == 'combined_sum' and receiver.spectrum is not None:
+                # Energy sum across sirens - "what would a mic actually measure
+                # with every siren sounding at once".
                 receiver.spectrum = 10 * np.log10(
                     10**(receiver.spectrum/10) + 10**(new_spectrum/10)
                 )
+            elif contour_mode == 'combined_max' and receiver.spectrum is not None:
+                # Per-band maximum across sirens - "which single siren dominates
+                # here", not an energy combination. Previously this branch was
+                # unreachable (both combined modes shared the sum formula above,
+                # so combined_max silently behaved identically to combined_sum -
+                # fixed 2026-09-13, see TODO.txt).
+                receiver.spectrum = np.maximum(receiver.spectrum, new_spectrum)
             else:
                 receiver.spectrum = new_spectrum.copy()
 
             receiver.frequencies = self.frequencies
 
-            from Weightings import calculate_dBA, calculate_dBC
+            from Weightings import calculate_dBA, calculate_dBC, calculate_dBZ
             dBC_uncorrected = calculate_dBC(receiver.spectrum)
             dBA_uncorrected = calculate_dBA(receiver.spectrum)
+            dBZ_uncorrected = calculate_dBZ(receiver.spectrum)
 
             receiver.dBC = dBC_uncorrected - Cmet_array[i]
             receiver.dBA = dBA_uncorrected - Cmet_array[i]
+            receiver.dBZ = dBZ_uncorrected - Cmet_array[i]
 
         # Final progress tick so the bar reaches 100% for this siren
         if self._point_callback:

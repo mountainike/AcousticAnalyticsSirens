@@ -18,11 +18,12 @@ from CalculationJob import CalculationJob, CalculationCancelledException
 class CalculationWorker(QThread):
     """Worker thread for running calculations without blocking the GUI."""
 
-    def __init__(self, siren_list, parameters, progress_signals):
+    def __init__(self, siren_list, parameters, progress_signals, user_locations=None):
         super().__init__()
         self.siren_list = siren_list
         self.parameters = parameters
         self.progress_signals = progress_signals
+        self.user_locations = user_locations
         self._is_cancelled = False
 
         # Result storage
@@ -30,12 +31,14 @@ class CalculationWorker(QThread):
         self.fema_contour = None
         self.study_area = None
         self.metadata_file = None
+        self.receivers = None
 
     def run(self):
         """Execute the calculation in a separate thread."""
         try:
             job = CalculationJob(self.siren_list, self.parameters)
             job.execute(
+                user_locations=self.user_locations,
                 cancel_check=self.is_cancelled,
                 siren_callback=self.progress_signals.siren_started.emit,
                 point_callback=self.progress_signals.point_progress.emit,
@@ -46,6 +49,7 @@ class CalculationWorker(QThread):
             self.combined_contour = job.combined_contour
             self.fema_contour = job.fema_contour
             self.metadata_file = job.metadata_file
+            self.receivers = job.receivers
 
             self.progress_signals.calculation_complete.emit(True, "")
 
@@ -78,7 +82,7 @@ class SirenProgressDialog(QDialog):
     - Thread-safe updates using Qt signals
     """
 
-    def __init__(self, siren_list, parameters, parent=None):
+    def __init__(self, siren_list, parameters, parent=None, user_locations=None):
         super().__init__(parent)
 
         self.siren_list = siren_list
@@ -90,6 +94,7 @@ class SirenProgressDialog(QDialog):
         self.fema_contour = None
         self.study_area = None
         self.metadata_file = None
+        self.receivers = None
 
         self.setWindowTitle("Calculating Siren Contours")
         self.setModal(True)
@@ -106,7 +111,7 @@ class SirenProgressDialog(QDialog):
 
         # Worker and signals
         self.progress_signals = ProgressSignals()
-        self.worker = CalculationWorker(siren_list, parameters, self.progress_signals)
+        self.worker = CalculationWorker(siren_list, parameters, self.progress_signals, user_locations)
 
         # Connect signals → slots
         self.progress_signals.siren_started.connect(self._on_siren_started)
@@ -192,6 +197,7 @@ class SirenProgressDialog(QDialog):
         self.fema_contour = self.worker.fema_contour
         self.study_area = self.worker.study_area
         self.metadata_file = self.worker.metadata_file
+        self.receivers = self.worker.receivers
 
         if success:
             self.siren_label.setText("Calculation complete!")
@@ -243,17 +249,17 @@ class SirenProgressDialog(QDialog):
         Return the calculation result.
 
         Returns:
-            tuple: (success, combined_contour, fema_contour, study_area, metadata_file)
+            tuple: (success, combined_contour, fema_contour, study_area, metadata_file, receivers)
         """
         return (self.calculation_successful, self.combined_contour, self.fema_contour,
-                self.study_area, self.metadata_file)
+                self.study_area, self.metadata_file, self.receivers)
 
 
 # -----------------------------------------------------------------------------
 # Convenience wrapper
 # -----------------------------------------------------------------------------
 
-def run_siren_calculation_with_progress(siren_list, parameters, parent_widget=None):
+def run_siren_calculation_with_progress(siren_list, parameters, parent_widget=None, user_locations=None):
     """
     Run a calculation with a progress dialog.
 
@@ -261,10 +267,13 @@ def run_siren_calculation_with_progress(siren_list, parameters, parent_widget=No
         siren_list: List of Siren objects to analyze
         parameters: Dictionary of calculation parameters
         parent_widget: Parent Qt widget (optional)
+        user_locations: Optional list of user-defined analysis point dicts:
+            [{'lat':..., 'lon':..., 'z_agl':..., 'name':...}, ...] - see
+            CalculationJob.execute()'s docstring for the exact shape.
 
     Returns:
-        tuple: (success, combined_contour, fema_contour, study_area, metadata_file)
+        tuple: (success, combined_contour, fema_contour, study_area, metadata_file, receivers)
     """
-    dialog = SirenProgressDialog(siren_list, parameters, parent_widget)
+    dialog = SirenProgressDialog(siren_list, parameters, parent_widget, user_locations)
     dialog.exec()
     return dialog.get_result()

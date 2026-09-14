@@ -39,6 +39,7 @@ class Receiver:
     # Results (None until calculated)
     dBA: Optional[float] = None             # A-weighted level
     dBC: Optional[float] = None             # C-weighted level
+    dBZ: Optional[float] = None             # Z-weighted (unweighted/flat) level
     spectrum: Optional[np.ndarray] = None   # Octave band levels
     frequencies: Optional[np.ndarray] = None  # [63, 125, 250, 500, 1000, 2000, 4000, 8000]
     
@@ -54,6 +55,7 @@ class Receiver:
         """Clear calculated results (useful for recalculation)."""
         self.dBA = None
         self.dBC = None
+        self.dBZ = None
         self.spectrum = None
         self.frequencies = None
     
@@ -71,6 +73,7 @@ class Receiver:
             'id': self.id,
             'dBA': float(self.dBA) if self.dBA is not None else None,
             'dBC': float(self.dBC) if self.dBC is not None else None,
+            'dBZ': float(self.dBZ) if self.dBZ is not None else None,
             'spectrum': self.spectrum.tolist() if self.spectrum is not None else None,
             'frequencies': self.frequencies.tolist() if self.frequencies is not None else None
         }
@@ -86,6 +89,7 @@ class Receiver:
             id=data.get('id'),
             dBA=data.get('dBA'),
             dBC=data.get('dBC'),
+            dBZ=data.get('dBZ'),
             spectrum=np.array(data['spectrum']) if data.get('spectrum') else None,
             frequencies=np.array(data['frequencies']) if data.get('frequencies') else None
         )

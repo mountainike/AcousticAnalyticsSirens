@@ -60,6 +60,23 @@ class WebChannelBridge(QObject):
         """Called by JavaScript whenever the full list of siren properties is updated."""
         self.main_window.sync_siren_list(json_siren_list)
 
+    # --- Analysis points (mirrors the siren slots above) ---
+
+    @pyqtSlot(str)
+    def analysisPointPropertiesReceived(self, point_json):
+        """Receives request from JS to show/edit an analysis point's properties."""
+        self.main_window._show_analysis_point_properties_dialog(point_json)
+
+    @pyqtSlot(str)
+    def analysisPointRemoved(self, point_id):
+        """Called when an analysis point is removed in JavaScript."""
+        self.main_window.update_status(f"Analysis point ID {point_id} removed.")
+
+    @pyqtSlot(str)
+    def analysisPointListUpdated(self, json_point_list):
+        """Called by JavaScript whenever the full list of analysis points is updated."""
+        self.main_window.sync_analysis_point_list(json_point_list)
+
     @pyqtSlot()
     def exportContours(self):
         """Handles contour export request from JavaScript."""

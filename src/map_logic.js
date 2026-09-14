@@ -1,9 +1,43 @@
 /**
- * Creates a custom marker element with proper styling for active/inactive states.
+ * Wraps a PinElement with a persistent text label above it, for use as an
+ * AdvancedMarkerElement's `content`. The label goes ABOVE the pin (not
+ * below) deliberately: AdvancedMarkerElement anchors content at the bottom
+ * of whatever element it's given, and the pin's own bottom tip needs to
+ * stay at that anchor point so the marker still points at the true
+ * coordinate - putting the label below would shift the anchor down to the
+ * label instead.
+ * @param {HTMLElement} pinContentElement - a PinElement's .element (or any content)
+ * @param {string} labelText
+ * @returns {HTMLElement} A container combining the label and pin content
+ */
+function createLabeledMarkerContent(pinContentElement, labelText) {
+    const container = document.createElement('div');
+    container.style.display = 'flex';
+    container.style.flexDirection = 'column';
+    container.style.alignItems = 'center';
+
+    const label = document.createElement('div');
+    label.textContent = labelText || '';
+    label.style.cssText =
+        'background: rgba(255,255,255,0.92); padding: 1px 5px; border-radius: 3px; ' +
+        'font-size: 12px; font-weight: 600; white-space: nowrap; ' +
+        'box-shadow: 0 1px 3px rgba(0,0,0,0.4); margin-bottom: 2px; ' +
+        'font-family: Roboto, Arial, sans-serif; color: #222; pointer-events: none;';
+
+    container.appendChild(label);            // label on top
+    container.appendChild(pinContentElement); // pin below - its tip stays the anchor point
+
+    return container;
+}
+
+/**
+ * Creates a custom marker element with proper styling for active/inactive
+ * states, labeled with the siren's name above the pin.
  * @param {boolean} isActive - Whether this marker should be styled as active
+ * @param {string} name - Siren name to show as a label above the pin
  * @returns {HTMLElement} The marker content element
  */
-function createMarkerContent(isActive = false) {
+function createMarkerContent(isActive = false, name = '') {
     // Create a PinElement with styling based on active state
     const pinElement = new google.maps.marker.PinElement({
         background: isActive ? '#4A90E2' : '#FF0000',      // Blue when active, red when inactive
@@ -11,21 +45,22 @@ function createMarkerContent(isActive = false) {
         glyphColor: '#FFFFFF',                              // White icon inside
         scale: isActive ? 1.3 : 1.0                       // Larger when active
     });
-    
+
     // Add glow effect for active markers
     if (isActive) {
         pinElement.element.style.filter = 'drop-shadow(0 0 12px rgba(74, 144, 226, 0.8))';
     }
 
     // Add pointer cursor on hover
-    pinElement.element.style.cursor = 'pointer';    
+    pinElement.element.style.cursor = 'pointer';
 
-    return pinElement.element;
+    return createLabeledMarkerContent(pinElement.element, name);
 }// Note: API_KEY is now extracted from the Python backend for security and injected into the HTML.
 // The constant definition below is for reference in the JS code only.
 
 let map;
 let sirenMarkers = []; // Stores Google Maps marker objects
+let analysisPointMarkers = []; // Stores Google Maps marker objects for user analysis points
 let pyqtBridge = null; // Python communication bridge object (QWebChannel)
 let activeMarkerId = null; // ID of the marker currently being moved or edited
 let activeSirenId = null; // ID of the currently selected/active siren
@@ -223,7 +258,8 @@ function handleMapRightClick(event, markerId = null) {
     
     // Define menu options
     const menuItems = [
-        { text: "Add New Siren", action: "addSiren" }
+        { text: "Add New Siren", action: "addSiren" },
+        { text: "Add Analysis Point", action: "addAnalysisPoint" }
     ];
 
     // Send the new coordinates to Python
@@ -304,11 +340,71 @@ function handleMarkerRightClick(domEvent) {
     
     // Send the coordinates to Python
     pyqtBridge.showContextMenu(
-        JSON.stringify(menuItems), 
-        marker.position.lat, 
-        marker.position.lng, 
-        sirenId, 
-        clientX, 
+        JSON.stringify(menuItems),
+        marker.position.lat,
+        marker.position.lng,
+        sirenId,
+        clientX,
+        clientY
+    );
+}
+
+/**
+ * Attaches event listeners to an analysis-point marker - mirrors
+ * attachMarkerListeners() but without the siren "active" style state
+ * machine (analysis points don't have a persistent side-panel editor).
+ */
+function attachAnalysisPointMarkerListeners(marker) {
+    const markerElement = marker.content;
+    if (!markerElement) {
+        console.error(`Analysis point marker element not found for: ${marker.id}`);
+        return;
+    }
+
+    markerElement.addEventListener('contextmenu', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        handleAnalysisPointMarkerRightClick.call(marker, e);
+        return false;
+    });
+
+    markerElement.addEventListener('mousedown', function(e) { e.stopPropagation(); });
+    markerElement.addEventListener('mouseup', function(e) { e.stopPropagation(); });
+
+    marker.addListener('dragstart', () => pyqtBridge.statusUpdated("Moving analysis point..."));
+    marker.addListener('dragend', function(event) {
+        const newLat = event.latLng.lat();
+        const newLng = event.latLng.lng();
+        marker.pointData.lat = newLat;
+        marker.pointData.lng = newLng;
+        marker.gmpDraggable = false;
+        syncAnalysisPointListWithPython();
+    });
+}
+
+/**
+ * Handles a right-click (contextmenu) on an existing analysis-point marker.
+ */
+function handleAnalysisPointMarkerRightClick(domEvent) {
+    const marker = this;
+    const pointId = marker.id;
+
+    const clientX = domEvent.clientX;
+    const clientY = domEvent.clientY;
+
+    const menuItems = [
+        { text: "Move Analysis Point", action: "moveAnalysisPoint" },
+        { text: "Remove Analysis Point", action: "removeAnalysisPoint" },
+        { text: "Analysis Point Properties", action: "editAnalysisPointProperties" }
+    ];
+
+    pyqtBridge.showContextMenu(
+        JSON.stringify(menuItems),
+        marker.position.lat,
+        marker.position.lng,
+        pointId,
+        clientX,
         clientY
     );
 }
@@ -361,17 +457,17 @@ function setActiveSiren(sirenId) {
         const prevMarker = sirenMarkers.find(m => m.id === activeSirenId);
         if (prevMarker) {
             // Replace with inactive pin (red, no glow)
-            prevMarker.content = createMarkerContent(false);
+            prevMarker.content = createMarkerContent(false, prevMarker.sirenData.name);
             // Reattach listeners to the new content
             attachMarkerListeners(prevMarker);
         }
     }
-    
+
     // Set new active marker
     activeSirenId = sirenId;
-    
+
     // Replace with active pin (blue with glow)
-    marker.content = createMarkerContent(true);
+    marker.content = createMarkerContent(true, marker.sirenData.name);
     // Reattach listeners to the new content
     attachMarkerListeners(marker);
     
@@ -419,14 +515,37 @@ function handleContextMenuAction(action, lat, lng, markerId) {
             break;
 
         case 'editSirenProperties':
-            // This case should not be reached often if Python handles it, 
+            // This case should not be reached often if Python handles it,
             // but is a fail-safe.
             const sirenData = sirenMarkers.find(m => m.id === markerId)?.sirenData; // Changed from m.get('id')
             if (sirenData) {
                 pyqtBridge.sirenPropertiesReceived(JSON.stringify(sirenData));
             }
             break;
-            
+
+        case 'addAnalysisPoint':
+            addAnalysisPoint(lat, lng);
+            break;
+
+        case 'removeAnalysisPoint':
+            removeAnalysisPoint(markerId);
+            break;
+
+        case 'moveAnalysisPoint':
+            const apMarker = analysisPointMarkers.find(m => m.id === markerId);
+            if (apMarker) {
+                apMarker.gmpDraggable = true;
+                pyqtBridge.statusUpdated(`Analysis point "${apMarker.pointData.name}" is now draggable. Drag and release.`);
+            }
+            break;
+
+        case 'editAnalysisPointProperties':
+            const pointData = analysisPointMarkers.find(m => m.id === markerId)?.pointData;
+            if (pointData) {
+                pyqtBridge.analysisPointPropertiesReceived(JSON.stringify(pointData));
+            }
+            break;
+
         default:
             console.warn("Unknown menu action:", action);
     }
@@ -457,7 +576,7 @@ function addSiren(lat, lng, name = null, height = null, sirenType = null) {
     };
 
     // 2. Create custom marker content
-    const markerContent = createMarkerContent(false);
+    const markerContent = createMarkerContent(false, sirenData.name);
 
     // 3. Create the AdvancedMarkerElement - NOT draggable by default
     const newMarker = new google.maps.marker.AdvancedMarkerElement({
@@ -502,14 +621,21 @@ function updateSirenProperties(jsonUpdatedData) {
             
             // 1. Update the marker's internal data structure
             marker.sirenData = { ...marker.sirenData, ...updatedData };
-            
-            // 2. Update the visual title on the map
+
+            // 2. Update the visual title (hover tooltip) on the map
             marker.title = String(updatedData.name);
-            
+
+            // 2b. Rebuild the visible content so the name label reflects
+            // the edit too (marker.title alone is just a hover tooltip,
+            // not the persistent on-map label).
+            const isActive = marker.id === activeSirenId;
+            marker.content = createMarkerContent(isActive, marker.sirenData.name);
+            attachMarkerListeners(marker);
+
             // 3. Update marker position if lat/lng changed
             const newPosition = { lat: updatedData.lat, lng: updatedData.lng };
             marker.position = newPosition;
-            
+
             // 4. Re-sync the full list with Python
             syncSirenListWithPython();
             
@@ -612,9 +738,149 @@ function updateSirenPosition(sirenId, newLat, newLng) {
 function syncSirenListWithPython() {
     // 1. Compile all siren data objects into a list
     const sirenDataList = sirenMarkers.map(m => m.sirenData);
-    
+
     // 2. Send the full list (as JSON string) to Python for synchronization
     pyqtBridge.sirenListUpdated(JSON.stringify(sirenDataList));
+}
+
+// --- ANALYSIS POINT MARKER MANAGEMENT (mirrors siren marker management above) ---
+
+/**
+ * Creates and places a new analysis-point marker on the map. Called when
+ * the "Add Analysis Point" context menu action is selected, or during CSV
+ * import.
+ * @param {number} lat - Latitude
+ * @param {number} lng - Longitude
+ * @param {string} name - Optional name (for CSV import)
+ * @param {number} zAgl - Optional AGL height in meters (for CSV import), default 1.4m (~5ft)
+ */
+/**
+ * Builds the labeled green-pin content used for analysis point markers -
+ * shared by addAnalysisPoint() and updateAnalysisPointProperties() (the
+ * latter needs to rebuild it when a point is renamed).
+ */
+function createAnalysisPointContent(name) {
+    // Green pin distinguishes analysis points from siren markers (red/blue).
+    const pinElement = new google.maps.marker.PinElement({
+        background: '#2ECC71',
+        borderColor: '#1E8449',
+        glyphColor: '#FFFFFF',
+        scale: 1.0
+    });
+    pinElement.element.style.cursor = 'pointer';
+    return createLabeledMarkerContent(pinElement.element, name);
+}
+
+function addAnalysisPoint(lat, lng, name = null, zAgl = null) {
+    if (!map) return;
+
+    const newId = crypto.randomUUID();
+    const pointData = {
+        id: newId,
+        name: name || "Analysis Point " + (analysisPointMarkers.length + 1),
+        lat: lat,
+        lng: lng,
+        z_agl: (zAgl !== null && zAgl !== undefined) ? zAgl : 1.4
+    };
+
+    const newMarker = new google.maps.marker.AdvancedMarkerElement({
+        position: { lat: lat, lng: lng },
+        map: map,
+        title: String(pointData.name),
+        content: createAnalysisPointContent(pointData.name),
+        gmpDraggable: false
+    });
+
+    newMarker.id = newId;
+    newMarker.pointData = pointData;
+
+    analysisPointMarkers.push(newMarker);
+    attachAnalysisPointMarkerListeners(newMarker);
+
+    console.log(`Created analysis point marker with ID: ${newId}`);
+
+    syncAnalysisPointListWithPython();
+
+    // Open the properties dialog immediately, same as a freshly-added siren
+    // getting its properties shown - lets the user set name/height right away.
+    pyqtBridge.analysisPointPropertiesReceived(JSON.stringify(pointData));
+}
+
+function updateAnalysisPointProperties(jsonUpdatedData) {
+    try {
+        const updatedData = JSON.parse(jsonUpdatedData);
+        const marker = analysisPointMarkers.find(m => m.id === updatedData.id);
+
+        if (marker) {
+            marker.pointData = { ...marker.pointData, ...updatedData };
+            marker.title = String(updatedData.name);
+            // Rebuild the visible content so the label reflects a rename
+            // too (marker.title alone is just a hover tooltip).
+            marker.content = createAnalysisPointContent(marker.pointData.name);
+            attachAnalysisPointMarkerListeners(marker);
+            marker.position = { lat: updatedData.lat, lng: updatedData.lng };
+            syncAnalysisPointListWithPython();
+        } else {
+            console.warn(`Analysis point marker not found with ID: ${updatedData.id}`);
+        }
+    } catch (e) {
+        console.error(`updateAnalysisPointProperties JSON parse error: ${e.message}`);
+    }
+}
+
+/**
+ * Removes an analysis point from the map.
+ */
+function removeAnalysisPoint(pointId) {
+    const index = analysisPointMarkers.findIndex(m => m.id === pointId);
+    if (index !== -1) {
+        analysisPointMarkers[index].map = null;
+        analysisPointMarkers.splice(index, 1);
+        pyqtBridge.analysisPointRemoved(pointId);
+        syncAnalysisPointListWithPython();
+    }
+}
+
+/**
+ * Clears all analysis points from the map.
+ */
+function clearAllAnalysisPoints() {
+    analysisPointMarkers.forEach(marker => marker.map = null);
+    analysisPointMarkers = [];
+    pyqtBridge.analysisPointRemoved("all");
+    syncAnalysisPointListWithPython();
+}
+
+/**
+ * Syncs the complete analysis point list with Python.
+ */
+function syncAnalysisPointListWithPython() {
+    const pointDataList = analysisPointMarkers.map(m => m.pointData);
+    pyqtBridge.analysisPointListUpdated(JSON.stringify(pointDataList));
+}
+
+/**
+ * Handles imported analysis-point CSV data. Called by Python via
+ * runJavaScript(), mirrors importSirensFromCSV().
+ */
+function importAnalysisPointsFromCSV(jsonPointList) {
+    try {
+        const pointList = JSON.parse(jsonPointList);
+        const bounds = new google.maps.LatLngBounds();
+
+        pointList.forEach(point => {
+            addAnalysisPoint(point.lat, point.lng, point.name, point.z_agl);
+            bounds.extend({ lat: point.lat, lng: point.lng });
+        });
+
+        if (!bounds.isEmpty()) {
+            map.fitBounds(bounds);
+        }
+
+        console.log(`Successfully imported and added ${pointList.length} analysis points.`);
+    } catch (e) {
+        console.error(`importAnalysisPointsFromCSV error: ${e.message}`);
+    }
 }
 
 // --- 4. DATA VISUALIZATION (Called by Python to show results) ---

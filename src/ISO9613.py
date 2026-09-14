@@ -21,29 +21,30 @@ Date: February 2026
 import numpy as np
 from typing import List
 from scipy.spatial import ConvexHull
-from scipy.spatial.distance import euclidean
 
 
 # =============================================================================
 # GROUND ATTENUATION (ISO 9613-2)
 # =============================================================================
 
-def calculate_ground_attenuation(paths, source_levels: np.ndarray, 
+def calculate_ground_attenuation(paths, source_levels: np.ndarray,
                                  parameters: dict) -> np.ndarray:
     """
     Calculate ground attenuation for all receivers using ISO 9613-2.
-    
+
     Uses pre-computed propagation paths to avoid repeated terrain sampling.
     Loops through receivers but vectorizes frequency calculations.
-    
+
     Args:
         paths: PropagationPaths object with pre-computed data
         source_levels: Source spectrum [frequencies, levels] - shape (2, n_frequencies)
-        parameters: Dict with calculation parameters (not currently used for ground)
-    
+        parameters: Dict with calculation parameters. 'iso9613_version'
+            ('1996' or '2024', default '1996') selects which edition's
+            ground-effect formula to use - see iso9613-2_2024_update_spec.md.
+
     Returns:
         np.ndarray: Ground attenuation in dB, shape (n_receivers, n_frequencies)
-    
+
     Note:
         This calculation cannot be fully vectorized due to path-dependent logic
         for determining source/middle/receiver regions. However, it's still fast
@@ -52,13 +53,14 @@ def calculate_ground_attenuation(paths, source_levels: np.ndarray,
     n_receivers = paths.n_paths
     frequencies = source_levels[0, :]
     n_frequencies = len(frequencies)
-    
+    iso_version = parameters.get('iso9613_version', '1996')
+
     # Standard octave band frequencies
     octave_freqs = np.array([63, 125, 250, 500, 1000, 2000, 4000, 8000])
-    
+
     # Initialize output array
     Agr = np.zeros((n_receivers, n_frequencies))
-    
+
     # Loop through each receiver (cannot vectorize due to path-dependent logic)
     for i in range(n_receivers):
         Agr[i, :] = _calculate_ground_atten_single_receiver(
@@ -67,12 +69,15 @@ def calculate_ground_attenuation(paths, source_levels: np.ndarray,
             frequencies=frequencies,
             octave_freqs=octave_freqs,
             dist=paths.distance_samples[i, :],
-            flow=paths.impedance_samples[i, :]
+            flow=paths.impedance_samples[i, :],
+            iso_version=iso_version
         )
-    
-    # Ground attenuation cannot be negative
+
+    # 2024's smoothed formula (see below) is already bounded and shouldn't
+    # need this, but the 1996 formula's raw sum can go negative - clamp
+    # both the same way calculate_ground_attenuation always has.
     Agr = np.maximum(0, Agr)
-    
+
     return Agr
 
 
@@ -80,7 +85,8 @@ def _calculate_ground_atten_single_receiver(src_hgt: float, rec_hgt: float,
                                             frequencies: np.ndarray,
                                             octave_freqs: np.ndarray,
                                             dist: np.ndarray,
-                                            flow: np.ndarray) -> np.ndarray:
+                                            flow: np.ndarray,
+                                            iso_version: str = '1996') -> np.ndarray:
     """
     Calculate ground attenuation for one receiver at all frequencies.
 
@@ -94,6 +100,10 @@ def _calculate_ground_atten_single_receiver(src_hgt: float, rec_hgt: float,
         octave_freqs: Standard 8 octave band frequencies (63–8000 Hz)
         dist: Distance samples along path (from PropagationPaths)
         flow: Impedance samples along path (from PropagationPaths)
+        iso_version: '1996' (classic discontinuous-at-zero sum) or '2024'
+            (smoothed K_geo-weighted formula) - see
+            iso9613-2_2024_update_spec.md section 1. Both start from the
+            same A'_gr = As+Ar+Am sum; 2024 reshapes it afterward.
 
     Returns:
         np.ndarray: Ground attenuation in dB for each requested frequency
@@ -174,7 +184,17 @@ def _calculate_ground_atten_single_receiver(src_hgt: float, rec_hgt: float,
     else:
         Am = np.zeros(8)
 
-    Agr_octave = As + Ar + Am   # shape (8,)
+    Agr_prime_octave = As + Ar + Am   # shape (8,) - A'_gr in 2024's notation
+
+    if iso_version == '2024':
+        # ISO 9613-2:2024 section 1: replaces the raw linear sum with a
+        # smoothed, geometry-aware reshaping that removes the 1996 formula's
+        # discontinuous derivative where A'_gr crosses zero.
+        K_geo = (dp**2 + (src_hgt - rec_hgt)**2) / (dp**2 + (src_hgt + rec_hgt)**2)
+        A_prime_clipped = np.maximum(Agr_prime_octave, -60.0)  # guard against overflow below
+        Agr_octave = -10.0 * np.log10(1.0 + (10.0 ** (-A_prime_clipped / 10.0) - 1.0) * K_geo)
+    else:
+        Agr_octave = Agr_prime_octave
 
     # ── Interpolate to 1/3-octave grid in one call ─────────────────────────
     # np.interp requires monotonically increasing xp; log-space gives that.
@@ -235,11 +255,13 @@ def calculate_screening(paths, source_levels: np.ndarray,
     Args:
         paths: PropagationPaths object with pre-computed elevation data
         source_levels: Source spectrum [frequencies, levels] - shape (2, n_frequencies)
-        parameters: Dict with calculation parameters (not currently used for screening)
-    
+        parameters: Dict with calculation parameters. 'iso9613_version'
+            ('1996' or '2024', default '1996') selects which edition's
+            D_z/K_met formulas to use - see iso9613-2_2024_update_spec.md.
+
     Returns:
         np.ndarray: Screening attenuation in dB, shape (n_receivers, n_frequencies)
-    
+
     Note:
         This calculation cannot be fully vectorized due to path-dependent
         convex hull calculations. However, it's fast because elevation data
@@ -248,10 +270,11 @@ def calculate_screening(paths, source_levels: np.ndarray,
     n_receivers = paths.n_paths
     frequencies = source_levels[0, :]
     n_frequencies = len(frequencies)
-    
+    iso_version = parameters.get('iso9613_version', '1996')
+
     # Initialize output array
     Ascreen = np.zeros((n_receivers, n_frequencies))
-    
+
     # Loop through each receiver
     for i in range(n_receivers):
         Ascreen[i, :] = _calculate_screening_single_receiver(
@@ -259,16 +282,18 @@ def calculate_screening(paths, source_levels: np.ndarray,
             rec_hgt=paths.receivers[i].z_agl,
             source_levels=source_levels,
             x_array=paths.distance_samples[i, :],
-            y_array=paths.elevation_samples[i, :]
+            y_array=paths.elevation_samples[i, :],
+            iso_version=iso_version
         )
-    
+
     return Ascreen
 
 
 def _calculate_screening_single_receiver(src_hgt: float, rec_hgt: float,
                                         source_levels: np.ndarray,
                                         x_array: np.ndarray,
-                                        y_array: np.ndarray) -> np.ndarray:
+                                        y_array: np.ndarray,
+                                        iso_version: str = '1996') -> np.ndarray:
     """
     Calculate screening attenuation for one receiver at all frequencies.
 
@@ -282,6 +307,11 @@ def _calculate_screening_single_receiver(src_hgt: float, rec_hgt: float,
         source_levels: shape (2, n_freq) — row 0 = frequencies, row 1 = levels
         x_array:      Distance samples along path
         y_array:      Elevation samples along path (MSL)
+        iso_version:  '1996' (Dz = 10*lg(3 + ...), floors at 10*lg(3) as
+            z->0) or '2024' (Dz = 10*lg(1 + ...) with a z_min threshold
+            below which Dz is exactly 0, and K_met generalized to use
+            (z - z_min) instead of raw z) - see
+            iso9613-2_2024_update_spec.md sections 2-3.
 
     Returns:
         np.ndarray: Screening attenuation in dB, shape (n_frequencies,)
@@ -338,19 +368,40 @@ def _calculate_screening_single_receiver(src_hgt: float, rec_hgt: float,
         ratio = 5.0 * lam / e
         C3 = (1.0 + ratio**2) / (1.0/3.0 + ratio**2)
 
-    # Kmet — scalar (same geometry for all freqs)
-    Kmet = np.exp(-(1.0 / 2000.0) * np.sqrt(dss * dsr * d / (2.0 * z)))
+    cap_db = 20.0 if e == 0.0 else 25.0  # single vs multiple diffraction limit
 
-    # Barrier attenuation (Eq. 18)
-    Dzlg = 3.0 + C2 * C3 * z * Kmet / lam
+    if iso_version == '2024':
+        # z_min (frequency-dependent via lambda) - below this, the barrier
+        # is effectively ineffective and Dz is exactly 0, not floored at
+        # 10*lg(3) the way the 1996 formula does.
+        z_min = -2.0 * lam / (C2 * C3)                    # shape (n_freq,)
+        active = z > z_min
 
-    # Apply single / multiple diffraction limits
-    if e == 0.0:
-        Dzlg = np.minimum(Dzlg, 100.0)       # 10^2, single edge → 20 dB cap
+        # K_met generalized: uses (z - z_min) instead of raw z, and is
+        # edge-count-agnostic via max/min(dss, dsr) + e. Only evaluated
+        # where active (z > z_min) - elsewhere Dz is forced to 0 below
+        # regardless of K_met's value, so a 1.0 placeholder is harmless.
+        denom = np.where(active, 2.0 * (z - z_min), 1.0)
+        Kmet_2024 = np.where(
+            active,
+            np.exp(-(1.0 / 2000.0) * np.sqrt(
+                np.maximum((max(dss, dsr) + e) * min(dss, dsr) * d / denom, 0.0))),
+            1.0
+        )
+
+        arg = 1.0 + (2.0 + (C2 / lam) * C3 * z) * Kmet_2024
+        Dz = 10.0 * np.log10(np.maximum(arg, 1e-30))
+        Dz = np.minimum(Dz, cap_db)
+        Dz = np.where(active, Dz, 0.0)
     else:
-        Dzlg = np.minimum(Dzlg, 316.23)      # 10^2.5, multiple → 25 dB cap
+        # Kmet — scalar (same geometry for all freqs; 1996 has no
+        # wavelength dependence in K_met)
+        Kmet = np.exp(-(1.0 / 2000.0) * np.sqrt(dss * dsr * d / (2.0 * z)))
 
-    Dz = np.where(Dzlg > 0, 10.0 * np.log10(np.maximum(Dzlg, 1e-30)), 0.0)
+        # Barrier attenuation (Eq. 18)
+        Dzlg = 3.0 + C2 * C3 * z * Kmet / lam
+        Dzlg = np.minimum(Dzlg, 10.0 ** (cap_db / 10.0))
+        Dz = np.where(Dzlg > 0, 10.0 * np.log10(np.maximum(Dzlg, 1e-30)), 0.0)
 
     # Zero out inactive frequency bands
     Dz[~active_mask] = 0.0
@@ -400,13 +451,8 @@ def _is_los_broken(points_array: np.ndarray) -> bool:
         # If terrain is above LOS (with small tolerance), the line is broken
         if y_i > y_los + 1e-9:
             return True
-    
+
     return False
-    
-    # Calculate barrier attenuation (handles "no barrier" case internally)
-    Dz = _calculate_barrier_noLOS(screening_path_points, lambda_vals)
-    
-    return np.array(Dz)
 
 
 def _calculate_screening_path(points_array: np.ndarray, wavelength: float) -> np.ndarray:
@@ -485,80 +531,6 @@ def _calculate_screening_path(points_array: np.ndarray, wavelength: float) -> np
     return ordered_path
 
 
-def _calculate_barrier_noLOS(screening_path_points: np.ndarray, 
-                             lambda_vals: np.ndarray) -> np.ndarray:
-    """
-    Calculate barrier attenuation when line of sight is broken.
-    
-    Implements ISO 9613-2 equations 18-22 for diffraction over barriers.
-    If only 2 points (source and receiver), there's no intermediate barrier,
-    so returns zero attenuation.
-    
-    Args:
-        screening_path_points: Ordered points along screening path
-        lambda_vals: Wavelengths for each frequency
-    
-    Returns:
-        np.ndarray: Attenuation in dB for each frequency
-    """
-    # Safety check
-    if len(screening_path_points) < 2:
-        return np.zeros(len(lambda_vals))
-    
-    # If only 2 points (source and receiver), no intermediate barrier
-    if len(screening_path_points) == 2:
-        return np.zeros(len(lambda_vals))
-    
-    # Calculate distances
-    d = euclidean(screening_path_points[0], screening_path_points[-1])
-    dss = euclidean(screening_path_points[0], screening_path_points[1])
-    dsr = euclidean(screening_path_points[-1], screening_path_points[-2])
-    
-    # Calculate path along barriers
-    e = 0.0
-    for i in range(1, len(screening_path_points) - 2):
-        e += euclidean(screening_path_points[i], screening_path_points[i + 1])
-    
-    # Path length difference (Equation 22)
-    z = (dss + dsr + e) - d
-    
-    # Safety check
-    if abs(z) < 1e-6:
-        return np.zeros(len(lambda_vals))
-    
-    # Calculate attenuation for each frequency
-    Dz = []
-    C2 = 20  # Including ground effects
-    
-    for wavelength in lambda_vals:
-        # C3 factor (Equation 20)
-        if e == 0:  # Single diffracting edge
-            C3 = 1
-        else:  # Multiple edges
-            C3 = (1 + (5 * wavelength / e)**2) / ((1/3) + (5 * wavelength / e)**2)
-        
-        # Meteorological factor (Equation 21)
-        Kmet = np.exp(-(1/2000) * np.sqrt(dss * dsr * d / (2 * z)))
-        
-        # Barrier attenuation (Equation 18)
-        Dzlg = 3 + C2 * C3 * z * Kmet / wavelength
-        
-        # Apply limits
-        if e == 0:  # Single diffraction - limit to 20 dB
-            Dzlg = min(100, Dzlg)  # 10^2 = 100
-        else:  # Multiple diffraction - limit to 25 dB
-            Dzlg = min(316.23, Dzlg)  # 10^2.5 ≈ 316.23
-        
-        # Convert to dB
-        if Dzlg <= 0:
-            Dz.append(0)
-        else:
-            Dz.append(10 * np.log10(Dzlg))
-    
-    return np.array(Dz)
-
-
-
 # _calculate_barrier_attenuation_single_frequency removed.
 # Barrier attenuation is now computed for all frequencies simultaneously
 # inside _calculate_screening_single_receiver.
@@ -572,23 +544,36 @@ def calculate_miscellaneous(paths, source_levels: np.ndarray,
                            parameters: dict) -> np.ndarray:
     """
     Calculate miscellaneous attenuation (foliage, buildings, etc.).
-    
-    PLACEHOLDER - Reserved for future implementation.
-    
+
+    PLACEHOLDER for foliage/buildings - always returns zero for now,
+    regardless of 'foliage_enabled'. The GUI's "Use foliage model?"
+    toggle and canopy-cover threshold slider are wired through to
+    'foliage_enabled'/'foliage_threshold_pct' here (and into the
+    calculation metadata manifest) so the setting is recorded and this
+    is the intended hook point - the actual NLCD-forest-classification +
+    Annex A.5 attenuation math is still TODO (see TODO.txt).
+
     Args:
         paths: PropagationPaths object with pre-computed data
         source_levels: Source spectrum [frequencies, levels]
-        parameters: Dict with calculation parameters
-    
+        parameters: Dict with calculation parameters. 'foliage_enabled'
+            (bool, default False) and 'foliage_threshold_pct' (0-100,
+            default 70) - read here but not yet acted on.
+
     Returns:
         np.ndarray: Miscellaneous attenuation in dB, shape (n_receivers, n_frequencies)
     """
     n_receivers = paths.n_paths
     n_frequencies = len(source_levels[0, :])
-    
+
+    if parameters.get('foliage_enabled', False):
+        print("  NOTE: Foliage model is enabled in the GUI, but the foliage "
+              "attenuation calculation is not implemented yet - "
+              "calculate_miscellaneous() is still returning zero.")
+
     # Placeholder: no miscellaneous attenuation
     Amisc = np.zeros((n_receivers, n_frequencies))
-    
+
     return Amisc
 
 

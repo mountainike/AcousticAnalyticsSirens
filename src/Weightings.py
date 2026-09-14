@@ -121,7 +121,41 @@ def calculate_dBC(spectrum: np.ndarray) -> float:
     # Logarithmic sum (vectorized)
     # Note: -999 dB values contribute ~0 naturally
     sum_energy = np.sum(10**(weighted_levels / 10))
-    
+
+    return 10 * np.log10(sum_energy)
+
+
+def calculate_dBZ(spectrum: np.ndarray) -> float:
+    """
+    Calculate Z-weighted (unweighted, flat) level from third-octave band spectrum.
+
+    Z-weighting applies no frequency correction at all - just the plain
+    logarithmic energy sum of the raw band levels. Structured identically to
+    calculate_dBA/calculate_dBC, just without adding a weighting array first.
+
+    Args:
+        spectrum: Array of 22 sound pressure levels in dB
+                 Must correspond to STANDARD_FREQUENCIES
+
+    Returns:
+        Overall Z-weighted (unweighted) level in dB
+
+    Example:
+        >>> spectrum = np.array([70, 72, 74, ..., 76])  # 22 values
+        >>> dBZ = calculate_dBZ(spectrum)
+        >>> print(f"Z-weighted: {dBZ:.1f} dBZ")
+    """
+    spectrum = np.asarray(spectrum)
+
+    if len(spectrum) != len(STANDARD_FREQUENCIES):
+        raise ValueError(
+            f"Spectrum must have {len(STANDARD_FREQUENCIES)} bands, got {len(spectrum)}"
+        )
+
+    # Logarithmic sum, no weighting applied (vectorized)
+    # Note: -999 dB values contribute ~0 naturally
+    sum_energy = np.sum(10**(spectrum / 10))
+
     return 10 * np.log10(sum_energy)
 
 
