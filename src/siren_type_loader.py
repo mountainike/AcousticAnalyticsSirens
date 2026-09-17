@@ -34,15 +34,12 @@ def load_siren_types_from_folder(folder_name='Sirens'):
                 'Type_B': '/full/path/to/siren_data/Type_B.csv'
             }
     """
-    # Get the directory where this script is located
-    from pathlib import Path
-        
-        # Use user's documents folder + app folder
-    script_dir = Path.cwd() 
-#    script_dir = os.path.dirname(os.path.abspath(__file__))
-#    script_dir = os.path.join(script_dir,'..')
-    # Build path to the siren data folder (OS-independent)
-    siren_folder_path = os.path.join('..',script_dir, folder_name)
+    # Anchor off this script's own location (not the process cwd) so the
+    # Sirens folder resolves correctly regardless of how/where main.py is
+    # launched from.
+    script_dir = Path(__file__).resolve().parent  # .../GEETest/src
+    project_root = script_dir.parent               # .../GEETest
+    siren_folder_path = os.path.join(project_root, folder_name)
     
     # Check if folder exists
     if not os.path.exists(siren_folder_path):

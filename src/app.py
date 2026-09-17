@@ -602,7 +602,7 @@ class SirenAnalysisApp(QMainWindow):
         calc_layout.addRow(button_container_layout)
 
         # Launch the tab
-        tab_widget.addTab(calc_tab, "Calculation")
+        tab_widget.addTab(calc_tab, "ISO 9613-2")
 
         self._model_widgets = {
             'ISO9613': {
@@ -1450,11 +1450,8 @@ class SirenAnalysisApp(QMainWindow):
         # CalculationJob.execute() already supports this natively (per-siren
         # duplication in individual mode, shared-instance energy/max
         # accumulation in combined mode) - see ARCHITECTURE.md.
-        # self.analysis_points uses 'lng' (synced verbatim from JS's
-        # pointData, matching the siren convention) - CalculationJob.execute()
-        # expects 'lon' in user_locations, so the key is renamed here.
         user_locations = [
-            {'lat': p['lat'], 'lon': p['lng'], 'z_agl': p['z_agl'], 'name': p['name']}
+            {'lat': p['lat'], 'lon': p['lon'], 'z_agl': p['z_agl'], 'name': p['name']}
             for p in self.analysis_points
         ] or None
 
