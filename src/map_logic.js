@@ -65,7 +65,7 @@ let pyqtBridge = null; // Python communication bridge object (QWebChannel)
 let activeMarkerId = null; // ID of the marker currently being moved or edited
 let activeSirenId = null; // ID of the currently selected/active siren
 let epzBoundaryLayer = null; // Stores the EPZ boundary data layer
-window.ambientRegionLayers = {}; // Maps ambient region id -> { polygon, infoWindow }
+window.gisLayers = {}; // GIS Upload tab's persistent layers: id -> {type:'flat', polygon, infoWindow} or {type:'contour', dataLayers}. Independent of contourLayers/clearContours() below.
 
 // Constants used for siren categorization in the properties dialog
 let SIREN_TYPES = ['Type A', 'Type B', 'Type C', 'Type D']; // Default fallback
@@ -892,6 +892,33 @@ let contourLayers = [];  // Array of {sirenId, level, color, layer}
 const FALLBACK_CONTOUR_COLOR = '#808080';
 
 /**
+ * Groups a parsed GeoJSON FeatureCollection's features by their LEVEL_DB
+ * property. Shared by the live displayContours() path and the persistent
+ * GIS Upload layer path (displayGISLayer) so this parsing isn't duplicated.
+ * Parses to Number immediately - GeoJSON properties arrive as strings, so
+ * grouping/sorting on the raw string value breaks numeric ordering, and any
+ * null/undefined LEVEL_DB becomes NaN which shows as "NaN dBC" downstream.
+ * @param {object} geojson - Parsed GeoJSON FeatureCollection
+ * @returns {Object.<string, Array>} level (as object key) -> array of features
+ */
+function groupContourFeaturesByLevel(geojson) {
+    const featuresByLevel = {};
+    (geojson.features || []).forEach(function(feature) {
+        const rawLevel = feature.properties.LEVEL_DB;
+        const levelNum = parseFloat(rawLevel);
+        if (isNaN(levelNum)) {
+            console.warn('Skipping feature with missing/non-numeric LEVEL_DB:', rawLevel);
+            return;
+        }
+        if (!featuresByLevel[levelNum]) {
+            featuresByLevel[levelNum] = [];
+        }
+        featuresByLevel[levelNum].push(feature);
+    });
+    return featuresByLevel;
+}
+
+/**
  * Enhanced displayContours function with improved rendering
  * Loads a GeoJSON string received from the Python backend and displays it as contours.
  * @param {string} geojsonString - The GeoJSON data
@@ -903,31 +930,14 @@ function displayContours(geojsonString, sirenId, sirenName) {
         console.error("Map is not initialized. Cannot display contours.");
         return;
     }
-    
+
     console.log(`displayContours called for siren: ${sirenName} (${sirenId})`);
-    
+
     try {
         const geojson = JSON.parse(geojsonString);
         console.log(`GeoJSON parsed, features: ${geojson.features ? geojson.features.length : 'unknown'}`);
-        
-        // Group features by Z_LEVEL.
-        // Parse to Number immediately — GeoJSON properties arrive as strings,
-        // so grouping/sorting on the raw string value breaks numeric ordering,
-        // and any null/undefined Z_LEVEL becomes NaN which shows as "NaN dBC"
-        // in the dialog.
-        const featuresByLevel = {};
-        geojson.features.forEach(function(feature) {
-            const rawLevel = feature.properties.Z_LEVEL;
-            const levelNum = parseFloat(rawLevel);
-            if (isNaN(levelNum)) {
-                console.warn('Skipping feature with missing/non-numeric Z_LEVEL:', rawLevel);
-                return;
-            }
-            if (!featuresByLevel[levelNum]) {
-                featuresByLevel[levelNum] = [];
-            }
-            featuresByLevel[levelNum].push(feature);
-        });
+
+        const featuresByLevel = groupContourFeaturesByLevel(geojson);
 
         // Create a separate data layer for EACH contour level
         Object.keys(featuresByLevel).forEach(function(level) {
@@ -1157,7 +1167,7 @@ function renderCombinedContoursMax() {
                     type: 'Feature',
                     geometry: geometry.toGeoJson ? geometry.toGeoJson() : geometry,
                     properties: {
-                        Z_LEVEL: level,
+                        LEVEL_DB: level,
                         COLOR: layerInfo.color,
                         mode: 'combined_max'
                     }
@@ -1623,113 +1633,143 @@ function displayEPZBoundary(geojsonStr) {
 }
 
 /**
- * Displays an ambient noise region on the map.
- * @param {string} id - Unique id for this region
- * @param {string} geojsonStr - GeoJSON string containing the region geometry
- * @param {string} name - Region name
- * @param {number} dbValue - Ambient noise level (dBC)
+ * Displays a persistent GIS Upload layer on the map - either a multi-level
+ * contour (styleInfo.type === 'contour', LEVEL_DB/COLOR feature properties,
+ * same rendering as the live displayContours()) or a single flat-styled
+ * polygon (styleInfo.type === 'flat', e.g. an imported ambient noise
+ * region). Stored independently in window.gisLayers - never touched by
+ * clearContours() or the live contour display-mode logic.
+ * @param {string} id - Unique layer id
+ * @param {string} geojsonStr - GeoJSON string for this layer
+ * @param {string} name - Layer name (shown in the flat-type info window)
+ * @param {string} styleInfoStr - JSON string: {type:'contour'} or {type:'flat', color, value}
  */
-function displayAmbientRegion(id, geojsonStr, name, dbValue) {
+function displayGISLayer(id, geojsonStr, name, styleInfoStr) {
     if (!map) {
         console.error("Map not initialized");
         return;
     }
 
     try {
-        const geojsonData = JSON.parse(geojsonStr);
+        const geojson = JSON.parse(geojsonStr);
+        const styleInfo = JSON.parse(styleInfoStr);
 
-        if (!geojsonData.features || geojsonData.features.length === 0) {
-            console.error("No features in ambient region GeoJSON");
-            return;
+        if (styleInfo.type === 'contour') {
+            const featuresByLevel = groupContourFeaturesByLevel(geojson);
+            const dataLayers = [];
+
+            Object.keys(featuresByLevel).forEach(function(level) {
+                const levelNum = parseFloat(level);
+                const dataLayer = new google.maps.Data();
+                dataLayer.addGeoJson({ type: 'FeatureCollection', features: featuresByLevel[level] });
+                const color = featuresByLevel[level][0].properties.COLOR || FALLBACK_CONTOUR_COLOR;
+                dataLayer.setStyle({
+                    fillColor: color,
+                    strokeWeight: 1,
+                    strokeColor: color,
+                    fillOpacity: 0.5,
+                    strokeOpacity: 0.5,
+                    zIndex: Math.round(levelNum)
+                });
+                dataLayer.setMap(map);
+                dataLayers.push(dataLayer);
+            });
+
+            window.gisLayers[id] = { type: 'contour', dataLayers: dataLayers };
+            console.log(`GIS contour layer "${name}" displayed (${dataLayers.length} level(s))`);
+
+        } else {
+            // Flat type: single polygon, single color - same rendering the
+            // old ambient-region-only path used.
+            if (!geojson.features || geojson.features.length === 0) {
+                console.error("No features in GIS layer GeoJSON");
+                return;
+            }
+
+            const geometry = geojson.features[0].geometry;
+            let paths = [];
+            if (geometry.type === 'Polygon') {
+                paths = geometry.coordinates[0].map(coord => ({ lat: coord[1], lng: coord[0] }));
+            } else if (geometry.type === 'MultiPolygon') {
+                paths = geometry.coordinates[0][0].map(coord => ({ lat: coord[1], lng: coord[0] }));
+            }
+
+            if (paths.length === 0) {
+                console.error("Could not extract coordinates from GIS layer geometry");
+                return;
+            }
+
+            const color = styleInfo.color || '#3388ff';
+            const polygon = new google.maps.Polygon({
+                paths: paths,
+                strokeColor: color,
+                strokeWeight: 3,
+                strokeOpacity: 0.8,
+                fillColor: color,
+                fillOpacity: 0.2,
+                clickable: true,
+                zIndex: 900,
+                map: map
+            });
+
+            const infoText = (styleInfo.value !== undefined && styleInfo.value !== null)
+                ? `<strong>${name}</strong><br>Value: ${styleInfo.value}`
+                : `<strong>${name}</strong>`;
+            const infoWindow = new google.maps.InfoWindow({ content: infoText });
+
+            polygon.addListener('click', (event) => {
+                infoWindow.setPosition(event.latLng);
+                infoWindow.open(map);
+            });
+
+            window.gisLayers[id] = { type: 'flat', polygon: polygon, infoWindow: infoWindow };
+            console.log(`GIS flat layer "${name}" displayed successfully`);
         }
-
-        const geometry = geojsonData.features[0].geometry;
-
-        let paths = [];
-        if (geometry.type === 'Polygon') {
-            paths = geometry.coordinates[0].map(coord => ({
-                lat: coord[1],
-                lng: coord[0]
-            }));
-        } else if (geometry.type === 'MultiPolygon') {
-            paths = geometry.coordinates[0][0].map(coord => ({
-                lat: coord[1],
-                lng: coord[0]
-            }));
-        }
-
-        if (paths.length === 0) {
-            console.error("Could not extract coordinates from ambient region geometry");
-            return;
-        }
-
-        const polygon = new google.maps.Polygon({
-            paths: paths,
-            strokeColor: '#6A0DAD',     // Purple border
-            strokeWeight: 3,
-            strokeOpacity: 0.8,
-            fillColor: '#9B59B6',       // Purple fill
-            fillOpacity: 0.2,
-            clickable: true,
-            zIndex: 900,
-            map: map
-        });
-
-        const infoWindow = new google.maps.InfoWindow({
-            content: `<strong>${name}</strong><br>Ambient Level: ${dbValue} dBC`
-        });
-
-        polygon.addListener('click', (event) => {
-            infoWindow.setPosition(event.latLng);
-            infoWindow.open(map);
-        });
-
-        window.ambientRegionLayers[id] = { polygon: polygon, infoWindow: infoWindow };
-
-        console.log(`Ambient region "${name}" displayed successfully`);
-
     } catch (e) {
-        console.error("Error displaying ambient region:", e);
+        console.error("Error displaying GIS layer:", e);
     }
 }
 
 /**
- * Removes an ambient noise region from the map.
- * @param {string} id - Region id to remove
+ * Removes a GIS Upload layer from the map permanently.
+ * @param {string} id - Layer id to remove
  */
-function removeAmbientRegion(id) {
-    const entry = window.ambientRegionLayers[id];
+function removeGISLayer(id) {
+    const entry = window.gisLayers[id];
     if (!entry) {
-        console.warn("No ambient region found with id:", id);
+        console.warn("No GIS layer found with id:", id);
         return;
     }
 
-    entry.polygon.setMap(null);
-    entry.infoWindow.close();
-    delete window.ambientRegionLayers[id];
+    if (entry.type === 'contour') {
+        entry.dataLayers.forEach(layer => layer.setMap(null));
+    } else {
+        entry.polygon.setMap(null);
+        entry.infoWindow.close();
+    }
+    delete window.gisLayers[id];
 
-    console.log("Ambient region removed:", id);
+    console.log("GIS layer removed:", id);
 }
 
 /**
- * Toggle visibility of all ambient noise regions.
- * Called from Python when the ambient regions checkbox is toggled.
+ * Shows or hides one GIS Upload layer, independent of every other layer -
+ * called from Python when that layer's row checkbox is toggled.
+ * @param {string} id - Layer id
+ * @param {boolean} isVisible
  */
-function toggleAllAmbientRegions(isVisible) {
-    if (!map) {
-        console.error("Map not initialized");
+function setGISLayerVisible(id, isVisible) {
+    const entry = window.gisLayers[id];
+    if (!entry) {
+        console.warn("No GIS layer found with id:", id);
         return;
     }
 
-    const ids = Object.keys(window.ambientRegionLayers);
-    if (ids.length === 0) {
-        console.warn("No ambient regions loaded to toggle");
-        return;
+    if (entry.type === 'contour') {
+        entry.dataLayers.forEach(layer => layer.setMap(isVisible ? map : null));
+    } else {
+        entry.polygon.setMap(isVisible ? map : null);
     }
 
-    ids.forEach(id => {
-        window.ambientRegionLayers[id].polygon.setMap(isVisible ? map : null);
-    });
-
-    console.log("Ambient regions visibility set to:", isVisible);
+    console.log(`GIS layer ${id} visibility set to:`, isVisible);
 }

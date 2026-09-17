@@ -331,7 +331,6 @@ def _generate_contour_polygons(
 
             properties = {
                 'LEVEL_DB': float(level),
-                'Z_LEVEL':  float(level),
                 'AREA_M2':  round(area_m2, 2),
                 'AREA_ACRES': round(area_acres, 2)
             }

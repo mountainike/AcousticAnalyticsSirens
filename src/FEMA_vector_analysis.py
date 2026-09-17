@@ -939,18 +939,18 @@ def load_acoustic_contour_from_geojson(
     
     Args:
         geojson_file: Path to GeoJSON file containing acoustic contours
-        level: The Z_LEVEL value to extract (e.g., 60.0 for 60 dBC)
-    
+        level: The LEVEL_DB value to extract (e.g., 60.0 for 60 dBC)
+
     Returns:
         Polygon or MultiPolygon representing the contour
     """
     gdf = gpd.read_file(geojson_file)
-    
+
     # Filter to the requested level
-    level_features = gdf[gdf['Z_LEVEL'] == level]
-    
+    level_features = gdf[gdf['LEVEL_DB'] == level]
+
     if len(level_features) == 0:
-        raise ValueError(f"No features found with Z_LEVEL={level} in {geojson_file}")
+        raise ValueError(f"No features found with LEVEL_DB={level} in {geojson_file}")
     
     # Union all polygons at this level
     contour_geom = level_features.union_all()

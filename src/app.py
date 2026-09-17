@@ -1,11 +1,13 @@
 import os
 import json
 import uuid
+import glob
 import pandas as pd
 import geopandas as gpd
 import zipfile
 import re
 import shutil
+from datetime import datetime
 from shapely.ops import unary_union
 from csv_importer import SmartCSVImporter
 
@@ -14,7 +16,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QLabel, QLineEdit, QComboBox, QMessageBox, QFileDialog,
     QTabWidget, QFormLayout, QHBoxLayout, QMenu, QSpinBox, QDoubleSpinBox,
     QGroupBox, QFrame, QCheckBox, QDialog, QDialogButtonBox, QListWidget,
-    QSlider
+    QListWidgetItem, QSlider
 )
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -25,7 +27,7 @@ from bridge import WebChannelBridge # Import the communication bridge
 from SirenClass import Siren # Import the Siren class
 from siren_type_loader import load_siren_types_from_folder
 from SirenProgressDialog import run_siren_calculation_with_progress
-from AmbientNoiseClass import AmbientRegion
+from GISLayerClass import GISLayer
 from ContourLevelsDialog import ContourLevelsDialog
 from ExportContoursDialog import ExportContoursDialog
 from ImpedancePresetDialog import ImpedancePresetDialog
@@ -167,25 +169,34 @@ class SirenDetailsEditor(QWidget):
         else:
             self.setDisabled(True)
 
-# --- Dialog for naming/labeling an imported ambient noise region ---
-class AmbientRegionDialog(QDialog):
-    """Prompts for a name and ambient noise level (dBC) for an imported region."""
+class GISLayerValueDialog(QDialog):
+    """
+    Prompts for a name and an optional single associated value for a
+    generic imported GIS layer (e.g. an ambient noise region's dBC level).
+    Used only for 'flat' layers - files already carrying LEVEL_DB/COLOR
+    per-feature (our own contour format) skip this dialog entirely.
+    """
 
     def __init__(self, parent=None, default_name=""):
         super().__init__(parent)
-        self.setWindowTitle("Add Ambient Noise Region")
+        self.setWindowTitle("Import GIS Layer")
 
         layout = QFormLayout(self)
 
         self.name_input = QLineEdit(default_name)
         layout.addRow("Name:", self.name_input)
 
-        self.db_input = QDoubleSpinBox()
-        self.db_input.setRange(0.0, 200.0)
-        self.db_input.setDecimals(1)
-        self.db_input.setSuffix(" dBC")
-        self.db_input.setValue(55.0)
-        layout.addRow("Ambient Level:", self.db_input)
+        self.value_checkbox = QCheckBox("Has an associated value (e.g. an ambient dBC level)")
+        layout.addRow(self.value_checkbox)
+
+        self.value_input = QDoubleSpinBox()
+        self.value_input.setRange(-200.0, 200.0)
+        self.value_input.setDecimals(1)
+        self.value_input.setValue(55.0)
+        self.value_input.setEnabled(False)
+        layout.addRow("Value:", self.value_input)
+
+        self.value_checkbox.toggled.connect(self.value_input.setEnabled)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -193,8 +204,9 @@ class AmbientRegionDialog(QDialog):
         layout.addRow(buttons)
 
     def get_values(self):
-        """Returns (name, ambient_db) from the dialog's current input."""
-        return self.name_input.text().strip(), self.db_input.value()
+        """Returns (name, value_or_None) from the dialog's current input."""
+        value = self.value_input.value() if self.value_checkbox.isChecked() else None
+        return self.name_input.text().strip(), value
 
 
 class AnalysisPointDialog(QDialog):
@@ -854,55 +866,56 @@ class SirenAnalysisApp(QMainWindow):
         self.epz_boundary_gdf = None
         self.combined_contour_displayed = False
 
-        # --- Ambient Noise Tab ---
-        ambient_tab = QWidget()
-        ambient_layout = QVBoxLayout(ambient_tab)
+        # --- GIS Upload Tab ---
+        # Replaces the old Ambient Noise tab - an ambient region turns out
+        # to be just a 'flat' GISLayer (a single polygon with one associated
+        # value and one display color), so it's one of two layer_types this
+        # unified list handles rather than a separate concept.
+        gis_tab = QWidget()
+        gis_layout = QVBoxLayout(gis_tab)
 
-        ambient_title = QLabel("Ambient Noise Regions")
-        ambient_title.setStyleSheet("font-weight: bold; font-size: 14px;")
-        ambient_layout.addWidget(ambient_title)
+        gis_title = QLabel("GIS Layers")
+        gis_title.setStyleSheet("font-weight: bold; font-size: 14px;")
+        gis_layout.addWidget(gis_title)
 
-        ambient_description = QLabel(
-            "Import polygons representing the ambient noise level\n"
-            "(dBC) measured or assumed in a region. Used later to\n"
-            "check siren contours against local ambient noise."
+        gis_description = QLabel(
+            "Import your own GIS data (shapefile, GeoJSON, KML/KMZ) or\n"
+            "store a finished calculation's contour to compare it against\n"
+            "later runs. Each layer shows/hides independently and is\n"
+            "never affected by running a new calculation."
         )
-        ambient_description.setWordWrap(True)
-        ambient_description.setStyleSheet("padding: 10px; background-color: #f0f0f0; border-radius: 5px;")
-        ambient_layout.addWidget(ambient_description)
+        gis_description.setWordWrap(True)
+        gis_description.setStyleSheet("padding: 10px; background-color: #f0f0f0; border-radius: 5px;")
+        gis_layout.addWidget(gis_description)
 
-        ambient_layout.addSpacing(10)
+        gis_layout.addSpacing(10)
 
-        self.ambient_add_button = QPushButton("Add Ambient Region...")
-        self.ambient_add_button.clicked.connect(self._select_ambient_file)
-        ambient_layout.addWidget(self.ambient_add_button)
+        gis_button_row = QHBoxLayout()
+        self.gis_import_button = QPushButton("Import GIS Layer...")
+        self.gis_import_button.clicked.connect(self._import_gis_layer)
+        gis_button_row.addWidget(self.gis_import_button)
 
-        self.ambient_list_widget = QListWidget()
-        self.ambient_list_widget.setMinimumHeight(120)
-        ambient_layout.addWidget(self.ambient_list_widget)
+        self.gis_store_button = QPushButton("Store Current Result")
+        self.gis_store_button.clicked.connect(self._store_current_contour)
+        gis_button_row.addWidget(self.gis_store_button)
+        gis_layout.addLayout(gis_button_row)
 
-        self.ambient_remove_button = QPushButton("Remove Selected")
-        self.ambient_remove_button.setEnabled(False)
-        self.ambient_remove_button.clicked.connect(self._remove_ambient_region)
-        ambient_layout.addWidget(self.ambient_remove_button)
+        self.gis_layers_list_widget = QListWidget()
+        self.gis_layers_list_widget.setMinimumHeight(160)
+        gis_layout.addWidget(self.gis_layers_list_widget)
 
-        self.ambient_show_checkbox = QCheckBox("Show Ambient Regions on Map")
-        self.ambient_show_checkbox.setChecked(True)
-        self.ambient_show_checkbox.setEnabled(False)  # Disabled until a region is loaded
-        self.ambient_show_checkbox.stateChanged.connect(self._toggle_ambient_visibility)
-        ambient_layout.addWidget(self.ambient_show_checkbox)
+        self.gis_status_label = QLabel("")
+        self.gis_status_label.setWordWrap(True)
+        self.gis_status_label.setStyleSheet("padding: 10px; color: #666;")
+        gis_layout.addWidget(self.gis_status_label)
 
-        self.ambient_status_label = QLabel("")
-        self.ambient_status_label.setWordWrap(True)
-        self.ambient_status_label.setStyleSheet("padding: 10px; color: #666;")
-        ambient_layout.addWidget(self.ambient_status_label)
+        gis_layout.addStretch()
 
-        ambient_layout.addStretch()
+        tab_widget.addTab(gis_tab, "GIS Upload")
 
-        tab_widget.addTab(ambient_tab, "Ambient Noise")
-
-        # Initialize ambient noise state tracking
-        self.ambient_regions = []
+        # Persistent GIS Upload layers (imported files + stored past
+        # results) - independent of the live per-siren contour display.
+        self.gis_layers = []
 
         # Add the tab widget to the main layout
         layout.addWidget(tab_widget)
@@ -2267,88 +2280,304 @@ class SirenAnalysisApp(QMainWindow):
 
         return gdf
 
-    # --- Ambient Noise Region Methods ---
+    # --- GIS Upload Layer Methods ---
 
-    def _select_ambient_file(self):
-        """Opens file dialog to import an ambient noise region (shapefile, geojson, KML, or KMZ)."""
+    def _import_gis_layer(self):
+        """
+        Opens a file dialog to import a GIS layer (shapefile, geojson, KML,
+        KMZ) or, pointed directly at a calculation_metadata_*.json, to
+        recall a past run's stored contour(s) from disk.
+        """
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Select Ambient Noise Region File",
+            "Import GIS Layer",
             "",
-            "Shapefiles (*.shp);;GeoJSON Files (*.geojson *.json);;KML/KMZ Files (*.kml *.kmz);;All Files (*)"
+            "All Supported Files (*.shp *.geojson *.json *.kml *.kmz);;"
+            "Shapefiles (*.shp);;GeoJSON Files (*.geojson *.json);;"
+            "KML/KMZ Files (*.kml *.kmz);;All Files (*)"
         )
 
         if not file_path:
             return
 
+        basename = os.path.basename(file_path)
+        if basename.startswith('calculation_metadata_') and file_path.lower().endswith('.json'):
+            self._import_stored_run_from_metadata(file_path)
+            return
+
         try:
-            gdf = self._load_vector_file(file_path, temp_kml_basename='extracted_ambient_region.kml')
+            gdf = self._load_vector_file(file_path, temp_kml_basename='extracted_gis_layer.kml')
+            default_name = os.path.splitext(basename)[0]
 
-            # Union all features in the file into a single region geometry
-            geometry = unary_union(gdf.geometry.tolist())
+            if 'LEVEL_DB' in gdf.columns:
+                # Recognized contour format - levels/colors are already
+                # embedded per-feature, no extra dialog needed.
+                layer = GISLayer(
+                    id=uuid.uuid4().hex,
+                    name=default_name,
+                    layer_type='contour',
+                    source='imported',
+                    visible=True,
+                    created=datetime.now(),
+                    geojson_path=file_path,
+                )
+                self._add_gis_layer(layer, gdf.to_json())
+                self.update_status(f"Imported contour layer: {layer.name}")
+            else:
+                # Generic GIS data - union into one region, prompt for a
+                # name and an optional single associated value (this is
+                # exactly the old Ambient Noise Region import flow).
+                geometry = unary_union(gdf.geometry.tolist())
+                dialog = GISLayerValueDialog(self, default_name=default_name)
+                if dialog.exec() != QDialog.DialogCode.Accepted:
+                    return
 
-            default_name = os.path.splitext(os.path.basename(file_path))[0]
-            dialog = AmbientRegionDialog(self, default_name=default_name)
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                return
+                name, value = dialog.get_values()
+                if not name:
+                    name = default_name
 
-            name, ambient_db = dialog.get_values()
-            if not name:
-                name = default_name
-
-            region = AmbientRegion(
-                id=uuid.uuid4().hex,
-                name=name,
-                ambient_db=ambient_db,
-                source_file=file_path,
-                geometry=geometry
-            )
-            self.ambient_regions.append(region)
-
-            geojson_str = gpd.GeoSeries([geometry], crs='EPSG:4326').to_json()
-            self._call_js_method('displayAmbientRegion', region.id, geojson_str, region.name, region.ambient_db)
-
-            self.ambient_list_widget.addItem(f"{region.name} — {region.ambient_db:g} dBC")
-            self.ambient_remove_button.setEnabled(True)
-            self.ambient_show_checkbox.setEnabled(True)
-            self.ambient_show_checkbox.setChecked(True)
-
-            self.ambient_status_label.setText(f"Loaded ambient region: {region.name}")
-            self.ambient_status_label.setStyleSheet("padding: 10px; color: green;")
-            self.update_status(f"Loaded ambient noise region: {region.name}")
+                layer = GISLayer(
+                    id=uuid.uuid4().hex,
+                    name=name,
+                    layer_type='flat',
+                    source='imported',
+                    visible=True,
+                    created=datetime.now(),
+                    geometry=geometry,
+                    value=value,
+                )
+                geojson_str = gpd.GeoSeries([geometry], crs='EPSG:4326').to_json()
+                self._add_gis_layer(layer, geojson_str)
+                self.update_status(f"Imported GIS layer: {layer.name}")
 
         except Exception as e:
-            error_msg = f"Failed to load ambient noise region file:\n{str(e)}"
+            error_msg = f"Failed to import GIS layer file:\n{str(e)}"
             print(f"\n❌ Error: {error_msg}")
             import traceback
             traceback.print_exc()
 
             QMessageBox.critical(self, "Error", error_msg)
-            self.ambient_status_label.setText(f"Error loading file: {str(e)}")
-            self.ambient_status_label.setStyleSheet("padding: 10px; color: red;")
+            self.gis_status_label.setText(f"Error loading file: {str(e)}")
+            self.gis_status_label.setStyleSheet("padding: 10px; color: red;")
 
-    def _remove_ambient_region(self):
-        """Removes the selected ambient noise region from the list and the map."""
-        row = self.ambient_list_widget.currentRow()
-        if row < 0 or row >= len(self.ambient_regions):
+    def _import_stored_run_from_metadata(self, metadata_path):
+        """
+        Recalls a past calculation run's contour(s) from disk: given a
+        calculation_metadata_*.json path, finds the sibling contour
+        GeoJSON file(s) in the same folder and adds each as a contour-type
+        GISLayer with the full metadata summary. This is what makes
+        "store, then recall in a later session" work, since both files
+        already persist wherever that run's output_dir was.
+        """
+        try:
+            with open(metadata_path, 'r') as f:
+                metadata = json.load(f)
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to read metadata file:\n{str(e)}")
             return
 
-        region = self.ambient_regions.pop(row)
-        self.ambient_list_widget.takeItem(row)
+        folder = os.path.dirname(metadata_path)
+        candidate_files = [
+            p for p in glob.glob(os.path.join(folder, '*.geojson'))
+            if 'fema' not in os.path.basename(p).lower()
+        ]
 
-        self._call_js_method('removeAmbientRegion', region.id)
+        added = 0
+        for geojson_path in candidate_files:
+            try:
+                gdf = gpd.read_file(geojson_path)
+            except Exception:
+                continue
+            if 'LEVEL_DB' not in gdf.columns:
+                continue
 
-        self.ambient_status_label.setText(f"Removed ambient region: {region.name}")
-        self.ambient_status_label.setStyleSheet("padding: 10px; color: #666;")
+            name = os.path.splitext(os.path.basename(geojson_path))[0]
+            layer = GISLayer(
+                id=uuid.uuid4().hex,
+                name=name,
+                layer_type='contour',
+                source='stored',
+                visible=True,
+                created=datetime.now(),
+                geojson_path=geojson_path,
+                metadata=metadata,
+            )
+            self._add_gis_layer(layer, gdf.to_json())
+            added += 1
 
-        if not self.ambient_regions:
-            self.ambient_remove_button.setEnabled(False)
-            self.ambient_show_checkbox.setEnabled(False)
+        if added == 0:
+            QMessageBox.warning(
+                self, "No Contours Found",
+                f"No contour GeoJSON files were found alongside:\n{os.path.basename(metadata_path)}"
+            )
+        else:
+            self.update_status(f"Recalled {added} stored contour layer(s) from {os.path.basename(metadata_path)}")
 
-    def _toggle_ambient_visibility(self, state):
-        """Toggles visibility of all ambient noise regions on the map."""
-        is_visible = (state == Qt.CheckState.Checked.value)
-        self._call_js_method('toggleAllAmbientRegions', is_visible)
+    def _store_current_contour(self):
+        """
+        Stores the most recently finished calculation's contour(s) as
+        persistent GISLayer(s), using the files _generate_contours() and
+        save_metadata() already wrote to disk - no new files are written
+        here. Starts hidden (visible=False) since the live contour from
+        that same run is already showing on the map; the user turns the
+        stored copy on once they want to compare it against a later run.
+        """
+        metadata = None
+        if self.last_metadata_file and os.path.exists(self.last_metadata_file):
+            try:
+                with open(self.last_metadata_file, 'r') as f:
+                    metadata = json.load(f)
+            except Exception:
+                metadata = None
+
+        summary = self._summarize_metadata(metadata) if metadata else datetime.now().strftime('%Y-%m-%d %H:%M')
+
+        stored_any = False
+
+        if self.combined_contour is not None and self.combined_contour.exists():
+            with open(self.combined_contour.file_path, 'r') as f:
+                geojson_str = f.read()
+            layer = GISLayer(
+                id=uuid.uuid4().hex,
+                name=f"Stored: Combined ({summary})",
+                layer_type='contour',
+                source='stored',
+                visible=False,
+                created=datetime.now(),
+                geojson_path=self.combined_contour.file_path,
+                metadata=metadata,
+            )
+            self._add_gis_layer(layer, geojson_str)
+            stored_any = True
+        else:
+            for siren in self.siren_objects:
+                path = getattr(siren, 'contour_file_path', None)
+                if not path or not os.path.exists(path):
+                    continue
+                with open(path, 'r') as f:
+                    geojson_str = f.read()
+                layer = GISLayer(
+                    id=uuid.uuid4().hex,
+                    name=f"Stored: {siren.name} ({summary})",
+                    layer_type='contour',
+                    source='stored',
+                    visible=False,
+                    created=datetime.now(),
+                    geojson_path=path,
+                    metadata=metadata,
+                )
+                self._add_gis_layer(layer, geojson_str)
+                stored_any = True
+
+        if stored_any:
+            self.update_status(f"Stored current result: {summary}")
+        else:
+            QMessageBox.information(
+                self, "No Results",
+                "Run a calculation first - no contour files were found to store."
+            )
+
+    def _add_gis_layer(self, layer, geojson_str):
+        """Registers a new GISLayer, displays it on the map, and refreshes the list widget."""
+        self.gis_layers.append(layer)
+
+        style_info = {'type': layer.layer_type}
+        if layer.layer_type == 'flat':
+            style_info['color'] = '#3388ff'
+            if layer.value is not None:
+                style_info['value'] = layer.value
+
+        self._call_js_method('displayGISLayer', layer.id, geojson_str, layer.name, json.dumps(style_info))
+        if not layer.visible:
+            self._call_js_method('setGISLayerVisible', layer.id, False)
+
+        self._refresh_gis_layer_list()
+
+    def _refresh_gis_layer_list(self):
+        """Rebuilds the GIS Upload list widget's rows from self.gis_layers."""
+        self.gis_layers_list_widget.clear()
+        for layer in self.gis_layers:
+            item = QListWidgetItem()
+            row_widget = self._build_gis_layer_row_widget(layer)
+            item.setSizeHint(row_widget.sizeHint())
+            self.gis_layers_list_widget.addItem(item)
+            self.gis_layers_list_widget.setItemWidget(item, row_widget)
+
+    def _build_gis_layer_row_widget(self, layer):
+        """Builds one layer's row: name, metadata summary, show/hide checkbox, remove button."""
+        widget = QWidget()
+        row_layout = QHBoxLayout(widget)
+        row_layout.setContentsMargins(4, 2, 4, 2)
+
+        checkbox = QCheckBox()
+        checkbox.setChecked(layer.visible)
+        checkbox.stateChanged.connect(
+            lambda state, lid=layer.id: self._toggle_gis_layer_visibility(
+                lid, state == Qt.CheckState.Checked.value
+            )
+        )
+        row_layout.addWidget(checkbox)
+
+        text_layout = QVBoxLayout()
+        text_layout.setSpacing(0)
+        name_label = QLabel(layer.name)
+        name_label.setStyleSheet("font-weight: bold;")
+        text_layout.addWidget(name_label)
+
+        if layer.metadata:
+            summary_text = self._summarize_metadata(layer.metadata)
+        elif layer.layer_type == 'flat' and layer.value is not None:
+            summary_text = f"Imported · value: {layer.value:g}"
+        elif layer.layer_type == 'flat':
+            summary_text = "Imported"
+        else:
+            summary_text = "Imported contour"
+        summary_label = QLabel(summary_text)
+        summary_label.setStyleSheet("color: #666; font-size: 11px;")
+        text_layout.addWidget(summary_label)
+        row_layout.addLayout(text_layout, 1)
+
+        remove_button = QPushButton("Remove")
+        remove_button.clicked.connect(lambda _, lid=layer.id: self._remove_gis_layer(lid))
+        row_layout.addWidget(remove_button)
+
+        return widget
+
+    def _toggle_gis_layer_visibility(self, layer_id, visible):
+        """Shows/hides one GIS Upload layer, independent of every other layer."""
+        for layer in self.gis_layers:
+            if layer.id == layer_id:
+                layer.visible = visible
+                break
+        self._call_js_method('setGISLayerVisible', layer_id, visible)
+
+    def _remove_gis_layer(self, layer_id):
+        """Removes one GIS Upload layer permanently from the list and the map."""
+        self.gis_layers = [l for l in self.gis_layers if l.id != layer_id]
+        self._call_js_method('removeGISLayer', layer_id)
+        self._refresh_gis_layer_list()
+        self.update_status("Removed GIS layer.")
+
+    def _summarize_metadata(self, metadata):
+        """Builds a one-line summary from a calculation_metadata_*.json dict for a stored contour layer's row."""
+        if not metadata:
+            return ""
+
+        params = metadata.get('parameters', {}) or {}
+        model = metadata.get('acoustic_model', '?')
+        iso_version = params.get('iso_version')
+        model_str = f"{model} ({iso_version})" if model == 'ISO9613' and iso_version else model
+
+        n_sirens = len(metadata.get('sirens', []) or [])
+        contour_mode = params.get('contour_mode', '?')
+
+        timestamp = metadata.get('timestamp', '')
+        try:
+            ts = datetime.fromisoformat(timestamp).strftime('%Y-%m-%d %H:%M')
+        except (ValueError, TypeError):
+            ts = timestamp
+
+        return f"{model_str} · {n_sirens} siren{'s' if n_sirens != 1 else ''} · {contour_mode} · {ts}"
 
     def _calculate_fema_compliance(self):
         """Calculates FEMA compliance for the EPZ boundary using vector analysis."""
