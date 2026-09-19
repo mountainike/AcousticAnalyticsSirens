@@ -214,8 +214,8 @@ function setupLocationSearch() {
 
 /**
  * Moves the map to a searched location. Tries lat/lon coordinates first
- * (e.g. "35.595, -82.551"), then falls back to a Places (New) text search
- * for addresses, place names, and regions (e.g. "Puerto Rico").
+ * (e.g. "35.595, -82.551"), then falls back to Nominatim (OpenStreetMap's
+ * free geocoder) for addresses, place names, and regions (e.g. "Puerto Rico").
  * @param {string} query - The raw search box text
  */
 async function performLocationSearch(query) {
@@ -240,29 +240,38 @@ async function performLocationSearch(query) {
         }
     }
 
-    // Fall back to Places API (New) text search for addresses/place names/regions
+    // Fall back to Nominatim text search for addresses/place names/regions.
+    // Note: Nominatim's usage policy asks for an identifying User-Agent, but
+    // browsers disallow scripts from setting that header on fetch() - not
+    // fixable from here. At this app's scale (occasional searches, a few
+    // users) this is a low-risk, pragmatic tradeoff, not a guaranteed-
+    // compliant setup.
     try {
-        const { Place } = google.maps.places;
-        const request = {
-            textQuery: query,
-            fields: ['location', 'viewport', 'displayName']
-        };
-        const { places } = await Place.searchByText(request);
+        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(query)}`;
+        const response = await fetch(url, { headers: { 'Accept': 'application/json' } });
 
-        if (!places || places.length === 0) {
+        if (!response.ok) {
+            throw new Error(`Nominatim request failed: ${response.status}`);
+        }
+
+        const results = await response.json();
+
+        if (!results || results.length === 0) {
             console.warn('Search: no results found for', query);
             input.classList.add('search-error');
             return;
         }
 
-        const place = places[0];
-        if (place.viewport) {
-            map.fitBounds(place.viewport);
-        } else if (place.location) {
-            map.setCenter(place.location);
+        const result = results[0];
+        if (result.boundingbox && result.boundingbox.length === 4) {
+            // Nominatim boundingbox order is [south, north, west, east]
+            const [south, north, west, east] = result.boundingbox.map(parseFloat);
+            map.fitBounds([[west, south], [east, north]], { padding: 40 });
+        } else {
+            map.setCenter({ lat: parseFloat(result.lat), lng: parseFloat(result.lon) });
             map.setZoom(14);
         }
-        console.log(`Search: moved to "${place.displayName}" for query "${query}"`);
+        console.log(`Search: moved to "${result.display_name}" for query "${query}"`);
     } catch (e) {
         console.error('Search failed:', e);
         input.classList.add('search-error');
