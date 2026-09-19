@@ -847,13 +847,14 @@ function clearAllMarkers() {
  * Clears all contour layers from the map.
  */
 function clearContours() {
+    clearCombinedModeLayers();
     if (contourLayers.length > 0) {
-        contourLayers.forEach(layer => {
-            layer.layer.setMap(null); // Remove from map
+        contourLayers.forEach(layerInfo => {
+            removeContourLevelLayer(layerInfo.sourceId, layerInfo.fillLayerId, layerInfo.lineLayerId);
         });
         contourLayers = []; // Clear the array
         console.log("All contour layers cleared.");
-        
+
         // Close the control dialog since there are no contours
         if (contourControlDialog) {
             contourControlDialog.style.display = 'none';
@@ -1103,7 +1104,19 @@ function importAnalysisPointsFromCSV(jsonPointList) {
 
 // --- 4. DATA VISUALIZATION (Called by Python to show results) ---
 
-let contourLayers = [];  // Array of {sirenId, level, color, layer}
+// Array of {sirenId, sirenName, level, color, sourceId, fillLayerId,
+// lineLayerId, features, visible} - one entry per (siren, dB level). Each
+// level is its own GeoJSON source + fill layer + line layer (a fill layer
+// alone has no border, unlike Google's Data.setStyle strokeColor/Weight).
+// `features` keeps the raw GeoJSON features so combined-mode rendering can
+// recompute from them without querying the map/source.
+let contourLayers = [];
+
+// Synthetic layers created only for combined_max/combined_sum mode -
+// {sourceId, fillLayerId, lineLayerId} - cleared whenever the display mode
+// changes or contours are cleared, kept separate from contourLayers since
+// they don't correspond 1:1 with a single siren.
+let combinedModeLayerIds = [];
 
 // Used only when a feature has no COLOR property (e.g. contours generated
 // without level_colors, such as the FEMA-only file, if ever displayed).
@@ -1113,6 +1126,46 @@ const FALLBACK_CONTOUR_COLOR = '#808080';
 // combined-mode contours, and GIS Upload/Layers contour-type layers) -
 // not FEMA/EPZ/flat-GIS-layer overlays, which have their own opacities.
 const DEFAULT_CONTOUR_ALPHA = 0.3;
+
+/**
+ * Adds one dB level's contour as a GeoJSON source + fill layer (the shape)
+ * + line layer (the border - a plain 'fill' layer has none). Object.keys()
+ * on the numeric-like level keys callers iterate over is always ascending
+ * numeric order regardless of insertion order (a JS quirk), so adding
+ * layers level-by-level in that order naturally stacks higher dB levels
+ * on top - matching the old zIndex-by-level convention with no extra code.
+ */
+function addContourLevelLayer(sourceId, fillLayerId, lineLayerId, features, color) {
+    map.addSource(sourceId, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: features }
+    });
+    map.addLayer({
+        id: fillLayerId,
+        type: 'fill',
+        source: sourceId,
+        paint: { 'fill-color': color, 'fill-opacity': DEFAULT_CONTOUR_ALPHA }
+    });
+    map.addLayer({
+        id: lineLayerId,
+        type: 'line',
+        source: sourceId,
+        paint: { 'line-color': color, 'line-width': 1, 'line-opacity': DEFAULT_CONTOUR_ALPHA }
+    });
+}
+
+/** Removes one dB level's fill layer, line layer, and source (in that order - a source can't be removed while a layer still references it). */
+function removeContourLevelLayer(sourceId, fillLayerId, lineLayerId) {
+    if (map.getLayer(fillLayerId)) map.removeLayer(fillLayerId);
+    if (map.getLayer(lineLayerId)) map.removeLayer(lineLayerId);
+    if (map.getSource(sourceId)) map.removeSource(sourceId);
+}
+
+/** Removes every synthetic combined-mode layer (see combinedModeLayerIds). */
+function clearCombinedModeLayers() {
+    combinedModeLayerIds.forEach(ids => removeContourLevelLayer(ids.sourceId, ids.fillLayerId, ids.lineLayerId));
+    combinedModeLayerIds = [];
+}
 
 /**
  * Groups a parsed GeoJSON FeatureCollection's features by their LEVEL_DB
@@ -1154,6 +1207,14 @@ function displayContours(geojsonString, sirenId, sirenName) {
         return;
     }
 
+    if (!mapStyleLoaded) {
+        // Style not ready yet (e.g. a very fast calculation completing
+        // before the MapTiler style finishes loading over the network) -
+        // addSource/addLayer would throw; retry once it is.
+        map.once('load', () => displayContours(geojsonString, sirenId, sirenName));
+        return;
+    }
+
     console.log(`displayContours called for siren: ${sirenName} (${sirenId})`);
 
     try {
@@ -1162,68 +1223,42 @@ function displayContours(geojsonString, sirenId, sirenName) {
 
         const featuresByLevel = groupContourFeaturesByLevel(geojson);
 
-        // Create a separate data layer for EACH contour level
+        // Create a separate source + fill/line layer pair for EACH contour level
         Object.keys(featuresByLevel).forEach(function(level) {
             const levelNum = parseFloat(level); // key was set from a valid parseFloat above
-            
-            // Create a new data layer for this specific level
-            const dataLayer = new google.maps.Data();
-            
-            // Add only this level's features
-            dataLayer.addGeoJson({
-                type: 'FeatureCollection',
-                features: featuresByLevel[level]
-            });
-            
-            // Set styling BEFORE attaching to map.
+
             // Color comes from the GeoJSON itself (embedded by ContourLogic.py
             // from the level/color pairs the user chose), not recomputed here.
             const color = featuresByLevel[level][0].properties.COLOR || FALLBACK_CONTOUR_COLOR;
-            dataLayer.setStyle({
-                fillColor: color,
-                strokeWeight: 1,
-                strokeColor: color,
-                fillOpacity: DEFAULT_CONTOUR_ALPHA,
-                strokeOpacity: DEFAULT_CONTOUR_ALPHA,
-                zIndex: Math.round(levelNum)
-            });
 
-            // Attach to map immediately
-            dataLayer.setMap(map);
+            const sourceId = `contour-src-${sirenId}-${level}`;
+            const fillLayerId = `contour-fill-${sirenId}-${level}`;
+            const lineLayerId = `contour-line-${sirenId}-${level}`;
 
-            // Store with metadata
+            addContourLevelLayer(sourceId, fillLayerId, lineLayerId, featuresByLevel[level], color);
+
+            // Store with metadata - features kept so combined-mode
+            // rendering can recompute from them without querying the map.
             contourLayers.push({
                 sirenId: sirenId,
                 sirenName: sirenName,
                 level: levelNum,
                 color: color,
-                layer: dataLayer,
+                sourceId: sourceId,
+                fillLayerId: fillLayerId,
+                lineLayerId: lineLayerId,
+                features: featuresByLevel[level],
                 visible: true
             });
-            
+
             console.log(`Created layer for ${sirenName} at ${level} dB with color ${color}`);
         });
-        
+
         console.log(`Contours loaded successfully. Total layers: ${contourLayers.length}`);
-        
-        // Use multiple requestAnimationFrame calls to ensure rendering completes
-        requestAnimationFrame(function() {
-            requestAnimationFrame(function() {
-                // Update the control dialog
-                updateContourControls();
-                
-                // Force multiple refresh attempts
-                refreshMap();
-                
-                // Add a delayed refresh as backup
-                setTimeout(function() {
-                    refreshMap();
-                    console.log('Delayed map refresh executed');
-                }, 100);
-                
-                console.log(`Rendering complete for ${sirenName}`);
-            });
-        });
+
+        updateContourControls();
+
+        console.log(`Rendering complete for ${sirenName}`);
 
     } catch (e) {
         console.error("Error displaying GeoJSON contours:", e.message);
@@ -1265,35 +1300,13 @@ function updateContourControls() {
     updateContourControlTree(sirenContourData);
 }
 
-/**
- * Forces the map to refresh its rendering
- * Enhanced version with multiple refresh strategies
- */
-function refreshMap() {
-    if (!map) {
-        console.log('Cannot refresh: map not initialized');
-        return;
-    }
-    
-    console.log('Forcing map refresh...');
-    
-    // Strategy 1: Trigger resize event
-    google.maps.event.trigger(map, 'resize');
-    
-    // Strategy 2: Force a slight pan to trigger redraw
-    const center = map.getCenter();
-    map.panBy(0, 0); // Pan by 0 pixels forces a redraw
-    
-    // Strategy 3: Briefly toggle zoom (commented out as it's more disruptive)
-    // const currentZoom = map.getZoom();
-    // map.setZoom(currentZoom + 0.0001);
-    // setTimeout(() => map.setZoom(currentZoom), 10);
-    
-    // Strategy 4: Force idle event
-    google.maps.event.trigger(map, 'idle');
-    
-    console.log('Map refresh completed');
-}
+// refreshMap() removed - it existed solely to fight a Google Maps
+// Data-layer repaint quirk (three hand-rolled hacks: trigger 'resize',
+// pan by 0 pixels, trigger 'idle') that only some code paths called,
+// which is exactly why toggling a layer's visibility sometimes needed a
+// mouse nudge to visually update. MapLibre's WebGL render loop repaints
+// automatically on any style/data change - this whole class of bug goes
+// away as a side effect of the swap.
 
 // --- CONTOUR DISPLAY MODE MANAGEMENT ---
 
@@ -1325,9 +1338,9 @@ function updateContourVisualization() {
         console.log('No contours to update');
         return;
     }
-    
+
     console.log(`Updating contour visualization in ${contourDisplayMode} mode`);
-    
+
     if (contourDisplayMode === 'individual') {
         // Individual mode: show all contour layers as-is
         renderIndividualContours();
@@ -1338,25 +1351,24 @@ function updateContourVisualization() {
         // Combined Sum mode: show energy sum at each location
         renderCombinedContoursSum();
     }
-    
+
     // Update the control dialog
     updateContourControls();
-    refreshMap();
 }
 
 /**
  * Renders contours in Individual mode (default behavior)
  */
 function renderIndividualContours() {
-    // Simply show all layers individually
+    clearCombinedModeLayers();
+
+    // Simply show/hide all layers individually
     contourLayers.forEach(layerInfo => {
-        if (layerInfo.visible) {
-            layerInfo.layer.setMap(map);
-        } else {
-            layerInfo.layer.setMap(null);
-        }
+        const visibility = layerInfo.visible ? 'visible' : 'none';
+        map.setLayoutProperty(layerInfo.fillLayerId, 'visibility', visibility);
+        map.setLayoutProperty(layerInfo.lineLayerId, 'visibility', visibility);
     });
-    
+
     console.log('Rendered individual contours');
 }
 
@@ -1365,90 +1377,68 @@ function renderIndividualContours() {
  */
 function renderCombinedContoursMax() {
     console.log('Rendering combined contours (max mode)...');
-    
-    // First, hide all individual layers
+
+    // First, hide all individual layers and clear any previous combined-mode layers
     contourLayers.forEach(layerInfo => {
-        layerInfo.layer.setMap(null);
+        map.setLayoutProperty(layerInfo.fillLayerId, 'visibility', 'none');
+        map.setLayoutProperty(layerInfo.lineLayerId, 'visibility', 'none');
     });
-    
-    // Group features by level across all sirens
+    clearCombinedModeLayers();
+
+    // Group features by level across all sirens - using the features kept
+    // at creation time (see displayContours), no need to query the map.
     const featuresByLevel = {};
-    
+
     contourLayers.forEach(layerInfo => {
         if (!layerInfo.visible) return; // Skip hidden sirens
-        
+
         const level = layerInfo.level;
         if (!featuresByLevel[level]) {
             featuresByLevel[level] = [];
         }
-        
-        // Extract GeoJSON features from this layer
-        layerInfo.layer.forEach(feature => {
-            const geometry = feature.getGeometry();
-            if (geometry) {
-                featuresByLevel[level].push({
-                    type: 'Feature',
-                    geometry: geometry.toGeoJson ? geometry.toGeoJson() : geometry,
-                    properties: {
-                        LEVEL_DB: level,
-                        COLOR: layerInfo.color,
-                        mode: 'combined_max'
-                    }
-                });
-            }
+
+        layerInfo.features.forEach(feature => {
+            featuresByLevel[level].push({
+                type: 'Feature',
+                geometry: feature.geometry,
+                properties: {
+                    LEVEL_DB: level,
+                    COLOR: layerInfo.color,
+                    mode: 'combined_max'
+                }
+            });
         });
     });
-    
+
     // Create combined layers for each level
     Object.keys(featuresByLevel).forEach(level => {
-        const levelNum = parseFloat(level);
-        
-        // Create a new data layer for this combined level
-        const combinedLayer = new google.maps.Data();
-        
-        // Add all features for this level
-        combinedLayer.addGeoJson({
-            type: 'FeatureCollection',
-            features: featuresByLevel[level]
-        });
-        
-        // Set styling - color comes from the source features (see above)
         const color = featuresByLevel[level][0].properties.COLOR || FALLBACK_CONTOUR_COLOR;
-        combinedLayer.setStyle({
-            fillColor: color,
-            strokeWeight: 1,
-            strokeColor: color,
-            fillOpacity: DEFAULT_CONTOUR_ALPHA,
-            strokeOpacity: DEFAULT_CONTOUR_ALPHA,
-            zIndex: Math.round(levelNum)
-        });
-        
-        // Show on map
-        combinedLayer.setMap(map);
-        
+
+        const sourceId = `contour-combined-src-${level}`;
+        const fillLayerId = `contour-combined-fill-${level}`;
+        const lineLayerId = `contour-combined-line-${level}`;
+
+        addContourLevelLayer(sourceId, fillLayerId, lineLayerId, featuresByLevel[level], color);
+        combinedModeLayerIds.push({ sourceId, fillLayerId, lineLayerId });
+
         console.log(`Created combined layer for ${level} dB (${featuresByLevel[level].length} features)`);
     });
-    
+
     console.log('Combined contours (max) rendering complete');
 }
 
 /**
  * Renders combined contours using energy sum (logarithmic addition of dB)
- * Note: This is a simplified version that combines at the feature level.
- * For true energy addition, you'd need to compute on a grid.
+ * Note: This is a simplified version that combines at the feature level -
+ * it just re-shows the individual layers unchanged (same limitation as
+ * before this port; true energy addition would require grid-based
+ * computation in Python, which is out of scope here).
  */
 function renderCombinedContoursSum() {
     console.log('Rendering combined contours (sum mode)...');
-    
-    // First, hide all individual layers
-    contourLayers.forEach(layerInfo => {
-        layerInfo.layer.setMap(null);
-    });
-    
-    // For sum mode, we'll display all visible contours with adjusted styling
-    // to indicate they're being combined. True energy addition would require
-    // grid-based computation in Python.
-    
+
+    clearCombinedModeLayers();
+
     // Group by siren to show combined effect
     const visibleSirens = new Set();
     contourLayers.forEach(layerInfo => {
@@ -1456,25 +1446,16 @@ function renderCombinedContoursSum() {
             visibleSirens.add(layerInfo.sirenId);
         }
     });
-    
+
     console.log(`Combining contours from ${visibleSirens.size} sirens`);
-    
-    // Show all visible layers with slightly different opacity to indicate combination
+
+    // Show/hide all layers - styling is already correct from creation time
     contourLayers.forEach(layerInfo => {
-        if (layerInfo.visible) {
-            const color = layerInfo.color || FALLBACK_CONTOUR_COLOR;
-            layerInfo.layer.setStyle({
-                fillColor: color,
-                strokeWeight: 1,
-                strokeColor: color,
-                fillOpacity: DEFAULT_CONTOUR_ALPHA,
-                strokeOpacity: DEFAULT_CONTOUR_ALPHA,
-                zIndex: Math.round(layerInfo.level)
-            });
-            layerInfo.layer.setMap(map);
-        }
+        const visibility = layerInfo.visible ? 'visible' : 'none';
+        map.setLayoutProperty(layerInfo.fillLayerId, 'visibility', visibility);
+        map.setLayoutProperty(layerInfo.lineLayerId, 'visibility', visibility);
     });
-    
+
     console.log('Combined contours (sum) rendering complete');
     console.log('Note: True energy addition requires grid-based computation');
 }

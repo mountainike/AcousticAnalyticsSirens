@@ -239,12 +239,16 @@ function showCloseWarningDialog() {
  */
 function removeAllContours() {
     console.log(`Removing all contours. Total layers to remove: ${contourLayers.length}`);
-    
-    // Remove each layer from the map
+
+    // Remove each level's source + fill/line layers, plus any synthetic
+    // combined-mode layers (see map_logic.js's removeContourLevelLayer/
+    // clearCombinedModeLayers - shared globals, both files run in the
+    // same page scope).
     contourLayers.forEach(function(layerInfo) {
-        layerInfo.layer.setMap(null);
+        removeContourLevelLayer(layerInfo.sourceId, layerInfo.fillLayerId, layerInfo.lineLayerId);
     });
-    
+    clearCombinedModeLayers();
+
     // Clear the array
     const removedCount = contourLayers.length;
     contourLayers = [];
@@ -431,9 +435,11 @@ function toggleSirenVisibility(sirenId, isVisible) {
     let toggledCount = 0;
     
     // Toggle all layers for this siren
+    const visibility = isVisible ? 'visible' : 'none';
     contourLayers.forEach(function(layerInfo) {
         if (layerInfo.sirenId === sirenId) {
-            layerInfo.layer.setMap(isVisible ? map : null);
+            map.setLayoutProperty(layerInfo.fillLayerId, 'visibility', visibility);
+            map.setLayoutProperty(layerInfo.lineLayerId, 'visibility', visibility);
             layerInfo.visible = isVisible;
             toggledCount++;
         }
@@ -464,9 +470,11 @@ function toggleContourVisibility(sirenId, level, isVisible) {
     let toggledCount = 0;
     
     // Find and toggle the specific layer
+    const visibility = isVisible ? 'visible' : 'none';
     contourLayers.forEach(function(layerInfo) {
         if (layerInfo.sirenId === sirenId && layerInfo.level === level) {
-            layerInfo.layer.setMap(isVisible ? map : null);
+            map.setLayoutProperty(layerInfo.fillLayerId, 'visibility', visibility);
+            map.setLayoutProperty(layerInfo.lineLayerId, 'visibility', visibility);
             layerInfo.visible = isVisible;
             toggledCount++;
         }
