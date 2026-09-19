@@ -1846,79 +1846,86 @@ function displayGISLayer(id, geojsonStr, name, styleInfoStr) {
         return;
     }
 
+    if (!mapStyleLoaded) {
+        map.once('load', () => displayGISLayer(id, geojsonStr, name, styleInfoStr));
+        return;
+    }
+
     try {
         const geojson = JSON.parse(geojsonStr);
         const styleInfo = JSON.parse(styleInfoStr);
 
         if (styleInfo.type === 'contour') {
+            // Same per-level source+fill+line approach as the live
+            // contours (displayContours) - just namespaced under this
+            // layer's own id and tracked in window.gisLayers instead of
+            // the contourLayers array.
             const featuresByLevel = groupContourFeaturesByLevel(geojson);
-            const dataLayers = [];
+            const layerIds = [];
 
             Object.keys(featuresByLevel).forEach(function(level) {
-                const levelNum = parseFloat(level);
-                const dataLayer = new google.maps.Data();
-                dataLayer.addGeoJson({ type: 'FeatureCollection', features: featuresByLevel[level] });
                 const color = featuresByLevel[level][0].properties.COLOR || FALLBACK_CONTOUR_COLOR;
-                dataLayer.setStyle({
-                    fillColor: color,
-                    strokeWeight: 1,
-                    strokeColor: color,
-                    fillOpacity: DEFAULT_CONTOUR_ALPHA,
-                    strokeOpacity: DEFAULT_CONTOUR_ALPHA,
-                    zIndex: Math.round(levelNum)
-                });
-                dataLayer.setMap(map);
-                dataLayers.push(dataLayer);
+                const sourceId = `gis-src-${id}-${level}`;
+                const fillLayerId = `gis-fill-${id}-${level}`;
+                const lineLayerId = `gis-line-${id}-${level}`;
+
+                addContourLevelLayer(sourceId, fillLayerId, lineLayerId, featuresByLevel[level], color);
+                layerIds.push({ sourceId, fillLayerId, lineLayerId });
             });
 
-            window.gisLayers[id] = { type: 'contour', dataLayers: dataLayers };
-            console.log(`GIS contour layer "${name}" displayed (${dataLayers.length} level(s))`);
+            window.gisLayers[id] = { type: 'contour', layerIds: layerIds };
+            console.log(`GIS contour layer "${name}" displayed (${layerIds.length} level(s))`);
 
         } else {
-            // Flat type: single polygon, single color - same rendering the
-            // old ambient-region-only path used.
+            // Flat type: single color, one source covering every feature -
+            // MapLibre consumes the GeoJSON directly (handles Polygon AND
+            // MultiPolygon, and multiple features, correctly - unlike the
+            // old manual coordinate extraction, which only ever read the
+            // first ring of the first feature's first polygon).
             if (!geojson.features || geojson.features.length === 0) {
                 console.error("No features in GIS layer GeoJSON");
                 return;
             }
 
-            const geometry = geojson.features[0].geometry;
-            let paths = [];
-            if (geometry.type === 'Polygon') {
-                paths = geometry.coordinates[0].map(coord => ({ lat: coord[1], lng: coord[0] }));
-            } else if (geometry.type === 'MultiPolygon') {
-                paths = geometry.coordinates[0][0].map(coord => ({ lat: coord[1], lng: coord[0] }));
-            }
-
-            if (paths.length === 0) {
-                console.error("Could not extract coordinates from GIS layer geometry");
-                return;
-            }
-
             const color = styleInfo.color || '#3388ff';
-            const polygon = new google.maps.Polygon({
-                paths: paths,
-                strokeColor: color,
-                strokeWeight: 3,
-                strokeOpacity: 0.8,
-                fillColor: color,
-                fillOpacity: 0.2,
-                clickable: true,
-                zIndex: 900,
-                map: map
+            const sourceId = `gis-src-${id}`;
+            const fillLayerId = `gis-fill-${id}`;
+            const lineLayerId = `gis-line-${id}`;
+
+            map.addSource(sourceId, { type: 'geojson', data: geojson });
+            map.addLayer({
+                id: fillLayerId,
+                type: 'fill',
+                source: sourceId,
+                paint: { 'fill-color': color, 'fill-opacity': 0.2 }
+            });
+            map.addLayer({
+                id: lineLayerId,
+                type: 'line',
+                source: sourceId,
+                paint: { 'line-color': color, 'line-width': 3, 'line-opacity': 0.8 }
             });
 
             const infoText = (styleInfo.value !== undefined && styleInfo.value !== null)
                 ? `<strong>${name}</strong><br>Value: ${styleInfo.value}`
                 : `<strong>${name}</strong>`;
-            const infoWindow = new google.maps.InfoWindow({ content: infoText });
 
-            polygon.addListener('click', (event) => {
-                infoWindow.setPosition(event.latLng);
-                infoWindow.open(map);
-            });
+            // A Popup replaces Google's InfoWindow; map.on('click', layerId, ...)
+            // only fires for clicks that actually hit this layer's rendered features.
+            const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: true });
+            const clickHandler = (e) => {
+                popup.setLngLat(e.lngLat).setHTML(infoText).addTo(map);
+            };
+            map.on('click', fillLayerId, clickHandler);
 
-            window.gisLayers[id] = { type: 'flat', polygon: polygon, infoWindow: infoWindow };
+            window.gisLayers[id] = {
+                type: 'flat',
+                sourceId: sourceId,
+                fillLayerId: fillLayerId,
+                lineLayerId: lineLayerId,
+                popup: popup,
+                clickHandler: clickHandler
+            };
             console.log(`GIS flat layer "${name}" displayed successfully`);
         }
     } catch (e) {
@@ -1938,10 +1945,11 @@ function removeGISLayer(id) {
     }
 
     if (entry.type === 'contour') {
-        entry.dataLayers.forEach(layer => layer.setMap(null));
+        entry.layerIds.forEach(ids => removeContourLevelLayer(ids.sourceId, ids.fillLayerId, ids.lineLayerId));
     } else {
-        entry.polygon.setMap(null);
-        entry.infoWindow.close();
+        map.off('click', entry.fillLayerId, entry.clickHandler);
+        entry.popup.remove();
+        removeContourLevelLayer(entry.sourceId, entry.fillLayerId, entry.lineLayerId);
     }
     delete window.gisLayers[id];
 
@@ -1961,10 +1969,16 @@ function setGISLayerVisible(id, isVisible) {
         return;
     }
 
+    const visibility = isVisible ? 'visible' : 'none';
+
     if (entry.type === 'contour') {
-        entry.dataLayers.forEach(layer => layer.setMap(isVisible ? map : null));
+        entry.layerIds.forEach(ids => {
+            map.setLayoutProperty(ids.fillLayerId, 'visibility', visibility);
+            map.setLayoutProperty(ids.lineLayerId, 'visibility', visibility);
+        });
     } else {
-        entry.polygon.setMap(isVisible ? map : null);
+        map.setLayoutProperty(entry.fillLayerId, 'visibility', visibility);
+        map.setLayoutProperty(entry.lineLayerId, 'visibility', visibility);
     }
 
     console.log(`GIS layer ${id} visibility set to:`, isVisible);
