@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QLabel, QLineEdit, QComboBox, QMessageBox, QFileDialog,
     QTabWidget, QFormLayout, QHBoxLayout, QMenu, QSpinBox, QDoubleSpinBox,
     QGroupBox, QFrame, QCheckBox, QDialog, QDialogButtonBox, QListWidget,
-    QListWidgetItem, QSlider
+    QListWidgetItem, QSlider, QScrollArea
 )
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -377,6 +377,20 @@ class SirenAnalysisApp(QMainWindow):
         # self.details_editor is now guaranteed to exist due to reordering of __init__
         self.details_editor.properties_saved.connect(self._save_properties_to_js)
         
+    def _wrap_scrollable(self, widget):
+        """
+        Wraps a dock's content widget in a QScrollArea so a tall panel
+        scrolls internally instead of forcing the whole window (or a
+        floated/split dock) taller than the screen - a QScrollArea's own
+        minimumSizeHint is small regardless of its content's natural
+        height, unlike the raw content widget's.
+        """
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(widget)
+        return scroll
+
     def _setup_dockable_panels(self):
         """
         Builds the four dockable panels replacing the old single "Controls
@@ -384,29 +398,51 @@ class SirenAnalysisApp(QMainWindow):
         Analysis Points), Calculation (one consolidated tab with a model
         dropdown), Overlays & Analysis (FEMA), and Layers (the GIS Upload
         panel, promoted out of tab-hood - it's a live control surface
-        people toggle constantly, not a configure-once tab). Each is
-        independently draggable/floatable/closeable via normal Qt dock
-        mechanics; the View menu (_setup_menu_bar) can reopen any of them.
+        people toggle constantly, not a configure-once tab). Each is a
+        genuine, independently draggable/floatable/closeable QDockWidget;
+        the View menu (_setup_menu_bar) can reopen any of them.
+
+        Scenario Setup/Calculation/Overlays & Analysis start tabified
+        together (a compact "few dockable windows with tabs" default,
+        matching the original ask, and avoiding stacking all four docks'
+        full heights on top of each other) - the user can still drag any
+        one out to view side-by-side. Layers stays separate and always
+        visible, since it's a live control surface, not configure-once.
+        Every dock's content is wrapped in a scroll area as a second-layer
+        safety net for the same reason (see _wrap_scrollable).
         """
         self.scenario_dock = QDockWidget("Scenario Setup", self)
         self.scenario_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
-        self.scenario_dock.setWidget(self._build_scenario_setup_tab_widget())
+        self.scenario_dock.setWidget(self._wrap_scrollable(self._build_scenario_setup_tab_widget()))
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.scenario_dock)
 
         self.calculation_dock = QDockWidget("Calculation", self)
         self.calculation_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
-        self.calculation_dock.setWidget(self._build_calculation_tab())
+        self.calculation_dock.setWidget(self._wrap_scrollable(self._build_calculation_tab()))
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.calculation_dock)
 
         self.overlays_dock = QDockWidget("Overlays & Analysis", self)
         self.overlays_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
-        self.overlays_dock.setWidget(self._build_overlays_tab_widget())
+        self.overlays_dock.setWidget(self._wrap_scrollable(self._build_overlays_tab_widget()))
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.overlays_dock)
 
         self.layers_dock = QDockWidget("Layers", self)
         self.layers_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
-        self.layers_dock.setWidget(self._build_layers_panel())
+        self.layers_dock.setWidget(self._wrap_scrollable(self._build_layers_panel()))
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.layers_dock)
+
+        self.tabifyDockWidget(self.scenario_dock, self.overlays_dock)
+        self.tabifyDockWidget(self.overlays_dock, self.calculation_dock)
+        self.scenario_dock.raise_()
+
+        # Without this, Qt defaults the tabified group's tab strip to the
+        # bottom of the dock's content instead of the top - confirmed via
+        # a screenshot showing "Scenario Setup / Overlays & Analysis /
+        # Calculation" rendering below the active dock's own content
+        # (which, for Scenario Setup, is itself a Sirens/Analysis Points
+        # QTabWidget - so the visible order was inner tabs on top, outer
+        # tabs on bottom, backwards from what's wanted).
+        self.setTabPosition(Qt.DockWidgetArea.RightDockWidgetArea, QTabWidget.TabPosition.North)
 
     def _build_analysis_points_tab(self, tab_widget):
         """
@@ -622,7 +658,7 @@ class SirenAnalysisApp(QMainWindow):
         self.wind_speed_input.setRange(0, 50)
         self.wind_speed_input.setDecimals(1)
         self.wind_speed_input.setSuffix(" m/s")
-        calc_layout.addRow("Wind Speed:", self.wind_speed_input)
+        calc_layout.addRow("Wind Speed at 10m:", self.wind_speed_input)
 
         self.dtdz_input = QDoubleSpinBox()
         self.dtdz_input.setRange(-1000.0, 1000.0)
@@ -1416,7 +1452,7 @@ class SirenAnalysisApp(QMainWindow):
         # duplication in individual mode, shared-instance energy/max
         # accumulation in combined mode) - see ARCHITECTURE.md.
         user_locations = [
-            {'lat': p['lat'], 'lon': p['lon'], 'z_agl': p['z_agl'], 'name': p['name']}
+            {'lat': p['lat'], 'lon': p['lng'], 'z_agl': p['z_agl'], 'name': p['name']}
             for p in self.analysis_points
         ] or None
 

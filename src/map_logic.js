@@ -891,6 +891,11 @@ let contourLayers = [];  // Array of {sirenId, level, color, layer}
 // without level_colors, such as the FEMA-only file, if ever displayed).
 const FALLBACK_CONTOUR_COLOR = '#808080';
 
+// Default alpha for every acoustic dB-band contour (live siren contours,
+// combined-mode contours, and GIS Upload/Layers contour-type layers) -
+// not FEMA/EPZ/flat-GIS-layer overlays, which have their own opacities.
+const DEFAULT_CONTOUR_ALPHA = 0.3;
+
 /**
  * Groups a parsed GeoJSON FeatureCollection's features by their LEVEL_DB
  * property. Shared by the live displayContours() path and the persistent
@@ -960,8 +965,8 @@ function displayContours(geojsonString, sirenId, sirenName) {
                 fillColor: color,
                 strokeWeight: 1,
                 strokeColor: color,
-                fillOpacity: 0.5,
-                strokeOpacity: 0.5,
+                fillOpacity: DEFAULT_CONTOUR_ALPHA,
+                strokeOpacity: DEFAULT_CONTOUR_ALPHA,
                 zIndex: Math.round(levelNum)
             });
 
@@ -1195,8 +1200,8 @@ function renderCombinedContoursMax() {
             fillColor: color,
             strokeWeight: 1,
             strokeColor: color,
-            fillOpacity: 0.5,
-            strokeOpacity: 0.5,
+            fillOpacity: DEFAULT_CONTOUR_ALPHA,
+            strokeOpacity: DEFAULT_CONTOUR_ALPHA,
             zIndex: Math.round(levelNum)
         });
         
@@ -1244,8 +1249,8 @@ function renderCombinedContoursSum() {
                 fillColor: color,
                 strokeWeight: 1,
                 strokeColor: color,
-                fillOpacity: 0.4, // Slightly more transparent for sum mode
-                strokeOpacity: 0.4,
+                fillOpacity: DEFAULT_CONTOUR_ALPHA,
+                strokeOpacity: DEFAULT_CONTOUR_ALPHA,
                 zIndex: Math.round(layerInfo.level)
             });
             layerInfo.layer.setMap(map);
@@ -1667,8 +1672,8 @@ function displayGISLayer(id, geojsonStr, name, styleInfoStr) {
                     fillColor: color,
                     strokeWeight: 1,
                     strokeColor: color,
-                    fillOpacity: 0.5,
-                    strokeOpacity: 0.5,
+                    fillOpacity: DEFAULT_CONTOUR_ALPHA,
+                    strokeOpacity: DEFAULT_CONTOUR_ALPHA,
                     zIndex: Math.round(levelNum)
                 });
                 dataLayer.setMap(map);
