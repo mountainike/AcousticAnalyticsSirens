@@ -95,6 +95,7 @@ class PropagationPaths:
         self.d1_m = None                  # (n_receivers,) - foliage path length near source
         self.d2_m = None                  # (n_receivers,) - foliage path length near receiver
         self.foliage_path_length_m = None # (n_receivers,) - d1+d2, clamped to horizontal_distances
+        self.foliage_avg_tcc_pct = None   # (n_receivers,) - mean TCC% over qualifying steps only
     
     # =========================================================================
     # PUBLIC METHODS
@@ -301,6 +302,7 @@ class PropagationPaths:
         self.d1_m = np.zeros(self.n_paths)
         self.d2_m = np.zeros(self.n_paths)
         self.foliage_path_length_m = np.zeros(self.n_paths)
+        self.foliage_avg_tcc_pct = np.zeros(self.n_paths)
 
         if missing:
             print(f"    ⚠️  Foliage data not available ({', '.join(missing)} missing) "
@@ -312,7 +314,7 @@ class PropagationPaths:
             max_steps, np.floor(self.horizontal_distances / step_m).astype(int)
         )
 
-        self.d1_m = self._walk_foliage(
+        self.d1_m, avg_tcc_1, count_1 = self._walk_foliage(
             origin_lat=self.source.lat, origin_lon=self.source.lng,
             origin_ground_elev=self.source_ground_elev, origin_agl=self.source.height_m,
             bearings_deg=self.bearing_deg, distances=distances,
@@ -325,7 +327,7 @@ class PropagationPaths:
         receiver_agl = np.array([r.z_agl for r in self.receivers])
         reverse_bearings = (self.bearing_deg + 180.0) % 360.0
 
-        self.d2_m = self._walk_foliage(
+        self.d2_m, avg_tcc_2, count_2 = self._walk_foliage(
             origin_lat=receiver_lats, origin_lon=receiver_lons,
             origin_ground_elev=self.receiver_ground_elevs, origin_agl=receiver_agl,
             bearings_deg=reverse_bearings, distances=distances,
@@ -338,6 +340,19 @@ class PropagationPaths:
         # prevent the two search windows from overlapping during the walk.
         self.foliage_path_length_m = np.minimum(
             self.d1_m + self.d2_m, self.horizontal_distances
+        )
+
+        # Combined average TCC% over every qualifying step on both sides -
+        # weighted by qualifying step count per side, not a plain average of
+        # the two sides' averages (a side with 15 qualifying steps should
+        # outweigh a side with 2). Feeds A.2.3's Light/Normal/Dense pick -
+        # see ISO9613.py's _calculate_foliage_attenuation_detailed() and
+        # foliage_attenuation_design_spec.md.
+        total_qualifying_steps = count_1 + count_2
+        self.foliage_avg_tcc_pct = np.where(
+            total_qualifying_steps > 0,
+            (avg_tcc_1 * count_1 + avg_tcc_2 * count_2) / np.maximum(total_qualifying_steps, 1),
+            0.0
         )
 
         n_with_foliage = int(np.sum(self.foliage_path_length_m > 0))
@@ -358,7 +373,13 @@ class PropagationPaths:
         (receivers: one origin per path) - numpy broadcasting handles both.
 
         Returns:
-            np.ndarray (n_paths,) - qualifying step count * step_m per path.
+            3-tuple of np.ndarray, each (n_paths,):
+            - distance_m: qualifying step count * step_m
+            - avg_tcc_pct: mean TCC% over qualifying steps only (0.0 where
+              there were none - caller must check qualifying_step_count,
+              not treat 0.0 here as a real average)
+            - qualifying_step_count: raw count, used by the caller to
+              weight-average this side's avg_tcc_pct against the other side's
         """
         study_area = self.study_area
 
@@ -401,7 +422,20 @@ class PropagationPaths:
         within_range = step_indices <= max_valid_steps[:, np.newaxis]
         qualifies = qualifies & within_range
 
-        return np.sum(qualifies, axis=1) * step_m
+        qualifying_step_count = np.sum(qualifies, axis=1)
+        # Average TCC% over qualifying steps only (per user decision - "so
+        # as not to average in zeros" from open ground/non-forest steps,
+        # which would understate how dense the actual forest encountered
+        # is). Feeds the A.2.3 Light/Normal/Dense classification - see
+        # foliage_attenuation_design_spec.md.
+        tcc_sum_qualifying = np.sum(np.where(qualifies, tcc, 0.0), axis=1)
+        avg_tcc_qualifying = np.where(
+            qualifying_step_count > 0,
+            tcc_sum_qualifying / np.maximum(qualifying_step_count, 1),
+            0.0
+        )
+
+        return qualifying_step_count * step_m, avg_tcc_qualifying, qualifying_step_count
 
     # =========================================================================
     # UTILITY METHODS

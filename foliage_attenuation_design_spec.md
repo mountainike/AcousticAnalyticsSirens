@@ -167,10 +167,45 @@ stock `V`, horizontal-structuring class `S`, low-height-foliage class `Z` — Ta
 
 **None of D/G/V/S/Z are directly measurable from NLCD + TCC + GLAD** — they're stand-inventory metrics (real
 basal area, stem diameter, timber volume), not something a landcover/canopy-cover/height raster triplet
-provides. The available shortcut is **Table A.6**, which gives three preset parameter sets (Light / Normal /
-Dense forest) so a stand can be *qualitatively* classified rather than measured. This still requires a
-documented crosswalk from remote-sensing data (most plausibly TCC %, secondarily GLAD height) to one of the
-three buckets — **not yet designed.** See open items below.
+provides. The implemented shortcut uses **Table A.6**, which gives three preset parameter sets (Light / Normal /
+Dense forest) so a stand can be *qualitatively* classified rather than measured — decided and implemented, see
+below.
+
+**Classification crosswalk (decided):** each receiver's `d_f` is built from a specific set of qualifying
+(in-canopy) steps on the source side and the receiver side (§5). `PropagationPaths.precompute_foliage()` also
+computes the mean TCC% over *only those qualifying steps* (explicitly excluding non-qualifying/open-ground
+steps, so the average isn't diluted toward zero by ground that was never actually forest) for each side, then
+combines the two sides into one path-level average, weighted by each side's qualifying step count (a side with
+15 qualifying steps outweighs a side with 2, rather than a naive 50/50 average of two averages). That combined
+average TCC% is compared against two user-facing thresholds (`foliage_normal_threshold_pct` /
+`foliage_dense_threshold_pct`, defaults 80/90) to pick Light, Normal, or Dense.
+
+Two things about this worth keeping in mind (raised and accepted explicitly, not overlooked):
+- **TCC is a proxy, not what Table A.6 actually classifies on.** The three classes are really defined by stem
+  diameter/basal area/volume/structuring, not canopy-cover percentage — a stand can hit high cover with thin,
+  young, closely-packed trees or lower cover with a few massive old-growth trees. TCC is the best available
+  proxy from the data sources this project has, not an exact match.
+- **Averaging can dilute a small, very dense pocket** right next to the source/receiver (where it matters most,
+  being closest to the highest sound levels) if the rest of the qualifying stretch is only modestly dense. This
+  is a real, accepted behavior of the averaging approach, not a bug.
+- The threshold defaults (80/90) are arbitrary starting points, not derived from the standard (which defines no
+  %-cover cutoffs for its classes at all) — meaningful only *above* `foliage_threshold_pct` (the "is this forest
+  at all" presence threshold, default 70), since a qualifying-step average can never fall below that. Intended
+  to be user-adjustable in the GUI, same as `foliage_threshold_pct` already is.
+
+**A.2.3 is an optional add-on, not additive with A.2.2.** Both methods calculate the same physical effect
+(foliage attenuation) by different means — running both and summing them would double-count it. Selected via
+`parameters['foliage_method']` (`'simplified'` default = A.2.2, `'detailed'` = A.2.3), mutually exclusive in
+`ISO9613.calculate_miscellaneous()`.
+
+A quick magnitude check (run before implementing, using Table A.4/A.6's real published numbers) showed the
+three classes span roughly a 4-5x range in `A_fol` at any given distance (e.g. 200m/1000Hz: Light≈2.6dB,
+Normal≈7.1dB, Dense≈11.8dB) — and that A.2.2's existing Table A.1 result lines up closely with A.2.3's *Dense*
+class specifically (both ≈12dB at 200m/1000Hz), which makes sense since A.2.2 only applies once foliage is
+"dense enough to completely block the view" in the first place. Also notable: Light forest gives essentially
+zero attenuation at 63/125 Hz at any distance tested, since Table A.4's baseline term (`G0`) is negative enough
+at those bands that Light's small parameter values never overcome it before the Formula A.3 floor-at-zero clamp
+kicks in.
 
 ---
 
@@ -236,13 +271,29 @@ three buckets — **not yet designed.** See open items below.
   confirmed correct (not a bug) by checking the real NLCD data directly - that specific small test area is
   overwhelmingly developed/urban land (1 forest-classified pixel out of 2,652 in the loaded raster).
 
+**Built (A.2.3 pass):**
+- `PropagationPaths._walk_foliage()` now also returns, per side (source/receiver), the mean TCC% over qualifying
+  steps only and the qualifying step count; `precompute_foliage()` combines the two sides into
+  `self.foliage_avg_tcc_pct`, weighted by each side's qualifying step count (not a plain average of the two
+  sides' averages).
+- `ISO9613.py` adds Table A.4's weighting factors, Table A.6's three preset `D/G/V/S/Z` sets, Formula A.3
+  (`_forest_class_k_lin`, computed once at import time, floor-clamped at 0 per the standard), and
+  `_calculate_foliage_attenuation_detailed()` (classifies each receiver Light/Normal/Dense from
+  `foliage_avg_tcc_pct` against the two threshold parameters, then `A_fol = K_lin × d_f / 1000`).
+- `calculate_miscellaneous()` branches on `parameters['foliage_method']` (`'simplified'` default vs
+  `'detailed'`) - mutually exclusive with A.2.2, not additive (both represent the same physical effect; summing
+  them would double-count it).
+- Verified: `_FOREST_K_LIN`'s computed values cross-checked byte-for-byte against a standalone script run
+  directly against the standard's published Table A.4/A.6 numbers before implementation; the classification
+  boundary logic and the full `calculate_miscellaneous()` branch (simplified vs. detailed producing genuinely
+  different, non-additive results) verified against synthetic data; the qualifying-steps-only averaging verified
+  against a uniform-TCC synthetic case (should average to exactly itself) and a zero-qualifying-steps case
+  (should yield 0, not NaN or a crash) - both passed.
+
 **Still open:**
-- **Table A.6 density-class cutoffs** (Light/Normal/Dense forest, for A.2.3) — deferred on purpose, next up.
-  Needs a GUI-exposed threshold control distinct from the existing "is this forest at all" slider (§4) - a
-  3-way split rather than binary. % canopy cover (and possibly height) thresholds for the 3 buckets undecided.
-- A.2.3 itself (the forestal-parameter detailed method, Table A.2-A.6, `K_lin` regression) is not implemented -
-  `calculate_miscellaneous()` currently only ever does A.2.2, regardless of ISO edition selected.
-- GUI wiring for the 1996-vs-2024 foliage-mode selection (§1) is tracked in the separate GUI branch.
+- GUI wiring for the 1996-vs-2024 foliage-mode selection (§1) and for A.2.3's two new threshold parameters
+  (`foliage_normal_threshold_pct` / `foliage_dense_threshold_pct`) and the simplified/detailed method picker
+  itself, is tracked in the separate GUI branch - backend accepts all of it via `parameters` already.
 - The GDAL/`vsicurl`-side TLS root cause (why it doesn't validate through the injected antivirus root the way
   `truststore`-patched Python now does) isn't fully understood, just worked around - worth another look if this
   ever needs to run somewhere the scoped bypass isn't acceptable.
