@@ -23,6 +23,8 @@ from shapely.geometry import shape, box
 import geopandas as gpd
 import pickle
 
+import config
+
 
 # State FIPS code to name mapping (used as fallback if API doesn't return state name)
 STATE_FIPS_TO_NAME = {
@@ -254,15 +256,23 @@ class CensusFetcherAPI:
             'for': 'block:*',
             'in': f'state:{state_fips} county:{county_fips}'
         }
-        
+        if config.CENSUS_API_KEY:
+            params['key'] = config.CENSUS_API_KEY
+
         print(f"   Querying Census API for population data...")
-        
+
         try:
             response = self.session.get(url, params=params, timeout=self.timeout)
-            
+
             if response.status_code != 200:
                 raise Exception(f"Census API error: {response.status_code}")
-            
+
+            if 'missing_key' in response.url or not response.text.strip().startswith(('[', '{')):
+                raise Exception(
+                    "Census API requires a free API key (config.CENSUS_API_KEY is not set). "
+                    "Sign up at https://api.census.gov/data/key_signup.html and add the key to config.py."
+                )
+
             data = response.json()
             
             if len(data) < 2:

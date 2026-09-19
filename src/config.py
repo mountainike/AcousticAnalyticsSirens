@@ -111,6 +111,14 @@ DEFAULT_MAP_ZOOM = 12
 # the <<<MAPTILER_KEY_PLACEHOLDER>>> placeholder there.
 MAPTILER_API_KEY = "IfI0f9jx0fawXYO7XYPj"
 
+# Census Bureau API key - free, get your own at https://api.census.gov/data/key_signup.html
+# Required as of 2026 for api.census.gov/data/* population queries (the Census
+# Bureau added a hard key requirement - unkeyed requests now 302-redirect to an
+# HTML "missing_key" page instead of returning JSON). Used by CensusFetcherAPI's
+# block-population query only; the geocoding.geo.census.gov and
+# tigerweb.geo.census.gov endpoints it also calls do not require a key.
+CENSUS_API_KEY = "76172e8523a8471af01632086e2ca2aeb9c3010e"
+
 
 # =============================================================================
 # UI STYLING
