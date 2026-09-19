@@ -271,7 +271,7 @@ class SirenAnalysisApp(QMainWindow):
         self._setup_dockable_panels()
         self._setup_status_bar()
         self._setup_menu_bar()
-        self.contour_mode = self._get_current_contour_mode()
+        self.contour_mode = 'individual'  # Default - now set via the three Calculate buttons, not a menu
         self._setup_channel()
         
     def _load_html_content_from_file_system(self):
@@ -695,14 +695,30 @@ class SirenAnalysisApp(QMainWindow):
 
         add_separator()
 
-        # Add the calculation button, centered.
-        calc_button = QPushButton("Run Calculation")
-        calc_button.clicked.connect(self._launch_calculation)
+        # Three Calculate buttons, one per contour mode, replacing the old
+        # single "Run Calculation" button + separate Settings > Contour
+        # Types menu (which only picked a mode, requiring a second click
+        # elsewhere to actually run anything). Each button sets the mode
+        # and launches a full calculation in one action.
+        self.calc_individual_button = QPushButton("Calculate Individual")
+        self.calc_individual_button.clicked.connect(self._launch_calculation_individual)
+
+        self.calc_combined_max_button = QPushButton("Calculate Combined (Max)")
+        self.calc_combined_max_button.clicked.connect(self._launch_calculation_combined_max)
+
+        self.calc_combined_sum_button = QPushButton("Calculate Combined (Sum)")
+        self.calc_combined_sum_button.clicked.connect(self._launch_calculation_combined_sum)
+
         button_container_layout = QHBoxLayout()
         button_container_layout.addStretch()
-        button_container_layout.addWidget(calc_button)
+        button_container_layout.addWidget(self.calc_individual_button)
+        button_container_layout.addWidget(self.calc_combined_max_button)
+        button_container_layout.addWidget(self.calc_combined_sum_button)
         button_container_layout.addStretch()
         calc_layout.addRow(button_container_layout)
+
+        # Combining only means something with 2+ sirens - greyed out otherwise.
+        self._update_calculate_buttons_state()
 
         # Widget groups gated by the model dropdown - see _on_model_changed.
         self._iso_only_widgets = [self.C0_input, self.foliage_enabled_checkbox]
@@ -1168,6 +1184,8 @@ class SirenAnalysisApp(QMainWindow):
             self.details_editor.lng_input.setText("")
             self.update_status("No sirens on map")
 
+        self._update_calculate_buttons_state()
+
     # --- Analysis Points (mirrors sync_siren_list above) ---
 
     def sync_analysis_point_list(self, json_point_list):
@@ -1390,6 +1408,32 @@ class SirenAnalysisApp(QMainWindow):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.contour_levels_colors = dialog.get_values()
             self.update_status(f"Contour levels updated ({len(self.contour_levels_colors)} levels)")
+
+    def _update_calculate_buttons_state(self):
+        """Greys out the two Combined calculate buttons when there's only
+        one (or zero) sirens - combining doesn't mean anything with just
+        one. Called after the Calculation tab is built and whenever the
+        siren list changes (sync_siren_list)."""
+        if not hasattr(self, 'calc_combined_max_button'):
+            return
+        can_combine = len(self.siren_objects) > 1
+        self.calc_combined_max_button.setEnabled(can_combine)
+        self.calc_combined_sum_button.setEnabled(can_combine)
+
+    def _launch_calculation_individual(self):
+        """"Calculate Individual" button - sets the mode then runs a full calculation."""
+        self._set_individual_contours_mode()
+        self._launch_calculation()
+
+    def _launch_calculation_combined_max(self):
+        """"Calculate Combined (Max)" button - sets the mode then runs a full calculation."""
+        self._set_combined_max_mode()
+        self._launch_calculation()
+
+    def _launch_calculation_combined_sum(self):
+        """"Calculate Combined (Sum)" button - sets the mode then runs a full calculation."""
+        self._set_combined_sum_mode()
+        self._launch_calculation()
 
     def _launch_calculation(self):
         """Gathers data from the consolidated Calculation tab (per the
@@ -1837,17 +1881,6 @@ class SirenAnalysisApp(QMainWindow):
         return cleaned or 'siren'
     
     # ===== MENU BAR AND CASE MANAGEMENT METHODS =====
-    
-    def _get_current_contour_mode(self):
-        """Determine which contour mode is currently selected in the GUI."""
-        if self.individual_contours_action.isChecked():
-            return 'individual'
-        elif self.combined_max_action.isChecked():
-            return 'combined_max'
-        elif self.combined_sum_action.isChecked():
-            return 'combined_sum'
-        else:
-            return 'individual'  # Fallback default
 
     def _setup_menu_bar(self):
         """Creates the menu bar with File menu for Save/Open cases."""
@@ -1906,40 +1939,6 @@ class SirenAnalysisApp(QMainWindow):
 
         # Settings Menu
         settings_menu = menubar.addMenu("&Settings")
-        
-        # Create Contour Types submenu
-        contour_types_menu = settings_menu.addMenu("&Contour Types")
-        
-        # Create an action group for mutually exclusive checkable actions
-        contour_mode_group = QActionGroup(self)
-        contour_mode_group.setExclusive(True)
-        
-        # Individual Contours Action
-        self.individual_contours_action = QAction("&Individual Contours", self)
-        self.individual_contours_action.setCheckable(True)
-        self.individual_contours_action.setChecked(True)  # Default selection
-        self.individual_contours_action.setStatusTip("Display contours individually for each siren")
-        self.individual_contours_action.triggered.connect(self._set_individual_contours_mode)
-        contour_mode_group.addAction(self.individual_contours_action)
-        contour_types_menu.addAction(self.individual_contours_action)
-        
-        # Combined Contours (Max) Action
-        self.combined_max_action = QAction("Combined Contours (&Max)", self)
-        self.combined_max_action.setCheckable(True)
-        self.combined_max_action.setStatusTip("Display combined contours using maximum dB at each location")
-        self.combined_max_action.triggered.connect(self._set_combined_max_mode)
-        contour_mode_group.addAction(self.combined_max_action)
-        contour_types_menu.addAction(self.combined_max_action)
-        
-        # Combined Contours (Sum) Action
-        self.combined_sum_action = QAction("Combined Contours (&Sum)", self)
-        self.combined_sum_action.setCheckable(True)
-        self.combined_sum_action.setStatusTip("Display combined contours using energy sum at each location")
-        self.combined_sum_action.triggered.connect(self._set_combined_sum_mode)
-        contour_mode_group.addAction(self.combined_sum_action)
-        contour_types_menu.addAction(self.combined_sum_action)
-
-        settings_menu.addSeparator()
 
         # Contour Levels action - previously a button duplicated on both
         # the old ISO9613 and Nord2000 tabs (both called the same
@@ -3031,16 +3030,14 @@ class SirenAnalysisApp(QMainWindow):
                 break
         self.model_combo.setCurrentIndex(model_idx)
 
-        # Restore contour mode
+        # Restore contour mode (no more menu actions to check - see the
+        # three Calculate buttons on the Calculation tab)
         contour_mode = parameters.get("contour_mode", "individual")
         if contour_mode == "combined_max":
-            self.combined_max_action.setChecked(True)
             self._set_combined_max_mode()
         elif contour_mode == "combined_sum":
-            self.combined_sum_action.setChecked(True)
             self._set_combined_sum_mode()
         else:
-            self.individual_contours_action.setChecked(True)
             self._set_individual_contours_mode()
 
         # Load sirens
