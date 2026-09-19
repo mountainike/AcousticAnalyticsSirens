@@ -290,10 +290,25 @@ kicks in.
   against a uniform-TCC synthetic case (should average to exactly itself) and a zero-qualifying-steps case
   (should yield 0, not NaN or a crash) - both passed.
 
+**Built (GUI wiring pass):**
+- Added a "Foliage Calculation Method" combo (Simplified/Detailed) and two new sliders
+  (`foliage_normal_threshold_pct` / `foliage_dense_threshold_pct`, defaults 80/90, styled like the existing
+  presence-threshold slider) to the Calculation tab, right after the existing foliage checkbox/threshold slider.
+  Gating (`_update_foliage_method_widgets_state()`, called from `_on_model_changed`/`_on_foliage_toggled`/the
+  method combo's own `currentIndexChanged`): the method combo is enabled only when foliage is checked AND
+  ISO9613:2024 is selected (A.2.3 is a 2024-only addition per §1) - switching away from 2024 while "Detailed"
+  was selected resets it back to "Simplified" rather than leaving a stale, inapplicable selection in place. The
+  two threshold sliders are enabled only on top of that when "Detailed" is actually the selected method.
+- All three new values flow through the same `parameters` dict path as the existing foliage settings: read in
+  `_launch_calculation()`, written by Save Case, restored by Open Case (manual `itemData()` iteration for the
+  method combo, matching the model combo's existing pattern - `QComboBox.findData()` is unreliable in this
+  PyQt6 build), and reset by `_reset_parameters_to_defaults()`.
+- Verified via isolated Qt tests (`SirenAnalysisApp.__new__` + `QMainWindow.__init__` bypass): every gating
+  transition (1996→2024, foliage on/off, method switch, switching to Nord2000 and back) and a full save/load
+  round-trip with non-default threshold values. Re-ran `test_iso17534_validation.py` (still 6/6) as a
+  regression check since `ISO9613.py` itself wasn't touched in this pass.
+
 **Still open:**
-- GUI wiring for the 1996-vs-2024 foliage-mode selection (§1) and for A.2.3's two new threshold parameters
-  (`foliage_normal_threshold_pct` / `foliage_dense_threshold_pct`) and the simplified/detailed method picker
-  itself, is tracked in the separate GUI branch - backend accepts all of it via `parameters` already.
 - The GDAL/`vsicurl`-side TLS root cause (why it doesn't validate through the injected antivirus root the way
   `truststore`-patched Python now does) isn't fully understood, just worked around - worth another look if this
   ever needs to run somewhere the scoped bypass isn't acceptable.

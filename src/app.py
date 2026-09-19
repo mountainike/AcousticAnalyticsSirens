@@ -620,15 +620,16 @@ class SirenAnalysisApp(QMainWindow):
         self.C0_input = QLineEdit("3")
         calc_layout.addRow("C0 (parameter for Cmet):", self.C0_input)
 
-        # Foliage attenuation - GUI scaffolding only for now. The threshold
-        # slider picks the minimum NLCD tree-canopy-cover percentage a cell
-        # must have (in addition to being NLCD-forest-classified) to count
-        # as dense foliage for ISO 9613-2 Annex A.5 - see TODO.txt. The
-        # actual attenuation calculation is not implemented yet
-        # (calculate_miscellaneous() still returns zero either way); this
-        # only wires the toggle through to calc parameters/the metadata
-        # manifest so the setting is recorded and the control is in place
-        # before the real calculation is built.
+        # Foliage attenuation (ISO 9613-2 Annex A.2) - see
+        # foliage_attenuation_design_spec.md for the full data/algorithm
+        # writeup. Two methods, mutually exclusive (not additive):
+        # A.2.2 "simplified" (Table A.1 lookup, both editions) and A.2.3
+        # "detailed" (Table A.6 Light/Normal/Dense forest-density presets,
+        # 2024 edition only). The presence threshold below (default 70%)
+        # gates whether a cell counts as forest at all, for either method;
+        # the two thresholds further down classify a *qualifying* path's
+        # average canopy cover into Light/Normal/Dense for the detailed
+        # method only.
         self.foliage_enabled_checkbox = QCheckBox("Use foliage model?")
         self.foliage_enabled_checkbox.setChecked(False)
         calc_layout.addRow(self.foliage_enabled_checkbox)
@@ -646,6 +647,53 @@ class SirenAnalysisApp(QMainWindow):
         foliage_slider_row.addWidget(self.foliage_threshold_slider)
         foliage_slider_row.addWidget(self.foliage_threshold_label)
         calc_layout.addRow("Foliage canopy-cover threshold:", foliage_slider_row)
+
+        self.foliage_method_combo = QComboBox()
+        self.foliage_method_combo.addItem("Simplified (A.2.2 - Table A.1 lookup)", userData='simplified')
+        self.foliage_method_combo.addItem("Detailed (A.2.3 - forest density classes, 2024 only)", userData='detailed')
+        self.foliage_method_combo.setEnabled(False)
+        self.foliage_method_combo.setToolTip(
+            "Detailed (A.2.3) classifies each path's forest as Light/Normal/"
+            "Dense using the two thresholds below, instead of the single "
+            "presence threshold above. Only available under ISO 9613-2:2024 "
+            "- A.2.3 is a 2024-only addition to the standard."
+        )
+        self.foliage_method_combo.currentIndexChanged.connect(self._on_foliage_method_changed)
+        calc_layout.addRow("Foliage Calculation Method:", self.foliage_method_combo)
+
+        self.foliage_normal_threshold_slider = QSlider(Qt.Orientation.Horizontal)
+        self.foliage_normal_threshold_slider.setRange(0, 100)
+        self.foliage_normal_threshold_slider.setValue(80)
+        self.foliage_normal_threshold_slider.setEnabled(False)
+        self.foliage_normal_threshold_label = QLabel("80% avg. canopy cover")
+        self.foliage_normal_threshold_slider.valueChanged.connect(
+            lambda v: self.foliage_normal_threshold_label.setText(f"{v}% avg. canopy cover"))
+        self.foliage_normal_threshold_slider.setToolTip(
+            "Minimum path-average canopy cover (over qualifying/in-canopy "
+            "steps only) to classify a path as 'Normal' rather than 'Light' "
+            "forest density (Table A.6). Detailed method only."
+        )
+        foliage_normal_row = QHBoxLayout()
+        foliage_normal_row.addWidget(self.foliage_normal_threshold_slider)
+        foliage_normal_row.addWidget(self.foliage_normal_threshold_label)
+        calc_layout.addRow("Normal Forest Threshold:", foliage_normal_row)
+
+        self.foliage_dense_threshold_slider = QSlider(Qt.Orientation.Horizontal)
+        self.foliage_dense_threshold_slider.setRange(0, 100)
+        self.foliage_dense_threshold_slider.setValue(90)
+        self.foliage_dense_threshold_slider.setEnabled(False)
+        self.foliage_dense_threshold_label = QLabel("90% avg. canopy cover")
+        self.foliage_dense_threshold_slider.valueChanged.connect(
+            lambda v: self.foliage_dense_threshold_label.setText(f"{v}% avg. canopy cover"))
+        self.foliage_dense_threshold_slider.setToolTip(
+            "Minimum path-average canopy cover (over qualifying/in-canopy "
+            "steps only) to classify a path as 'Dense' rather than 'Normal' "
+            "forest density (Table A.6). Detailed method only."
+        )
+        foliage_dense_row = QHBoxLayout()
+        foliage_dense_row.addWidget(self.foliage_dense_threshold_slider)
+        foliage_dense_row.addWidget(self.foliage_dense_threshold_label)
+        calc_layout.addRow("Dense Forest Threshold:", foliage_dense_row)
 
         add_separator()
 
@@ -735,6 +783,25 @@ class SirenAnalysisApp(QMainWindow):
         """Keeps the foliage threshold slider gated by both the checkbox and the current model (ISO-only)."""
         acoustic_model, _ = self.model_combo.currentData()
         self.foliage_threshold_slider.setEnabled(checked and acoustic_model == 'ISO9613')
+        self._update_foliage_method_widgets_state()
+
+    def _on_foliage_method_changed(self):
+        """Keeps the two detailed-method (A.2.3) thresholds gated by the method picker."""
+        self._update_foliage_method_widgets_state()
+
+    def _update_foliage_method_widgets_state(self):
+        """Gates the foliage method picker (2024-only) and its two Table A.6 thresholds (detailed method only)."""
+        acoustic_model, iso_version = self.model_combo.currentData()
+        is_iso_2024 = acoustic_model == 'ISO9613' and iso_version == '2024'
+
+        method_enabled = is_iso_2024 and self.foliage_enabled_checkbox.isChecked()
+        self.foliage_method_combo.setEnabled(method_enabled)
+        if not is_iso_2024 and self.foliage_method_combo.currentData() == 'detailed':
+            self.foliage_method_combo.setCurrentIndex(0)  # back to Simplified - A.2.3 is 2024-only
+
+        thresholds_enabled = method_enabled and self.foliage_method_combo.currentData() == 'detailed'
+        self.foliage_normal_threshold_slider.setEnabled(thresholds_enabled)
+        self.foliage_dense_threshold_slider.setEnabled(thresholds_enabled)
 
     def _on_model_changed(self):
         """Enables/disables model-specific fields based on the current model dropdown selection."""
@@ -746,6 +813,7 @@ class SirenAnalysisApp(QMainWindow):
         for w in self._iso_only_widgets:
             w.setEnabled(is_iso)
         self.foliage_threshold_slider.setEnabled(is_iso and self.foliage_enabled_checkbox.isChecked())
+        self._update_foliage_method_widgets_state()
 
         for w in self._nord2000_only_widgets:
             w.setEnabled(is_nord)
@@ -1477,6 +1545,9 @@ class SirenAnalysisApp(QMainWindow):
             parameters['iso9613_version'] = iso_version
             parameters['foliage_enabled'] = self.foliage_enabled_checkbox.isChecked()
             parameters['foliage_threshold_pct'] = self.foliage_threshold_slider.value()
+            parameters['foliage_method'] = self.foliage_method_combo.currentData()
+            parameters['foliage_normal_threshold_pct'] = self.foliage_normal_threshold_slider.value()
+            parameters['foliage_dense_threshold_pct'] = self.foliage_dense_threshold_slider.value()
             # wind_from_deg is GUI-ready for ISO9613:2024's Annex C angular
             # wind distribution, but not yet consumed by ISO9613.py - see
             # TODO.txt. Recorded anyway so it's captured once implemented.
@@ -2950,6 +3021,9 @@ class SirenAnalysisApp(QMainWindow):
             'iso9613_version': iso_version,
             'foliage_enabled': self.foliage_enabled_checkbox.isChecked(),
             'foliage_threshold_pct': self.foliage_threshold_slider.value(),
+            'foliage_method': self.foliage_method_combo.currentData(),
+            'foliage_normal_threshold_pct': self.foliage_normal_threshold_slider.value(),
+            'foliage_dense_threshold_pct': self.foliage_dense_threshold_slider.value(),
             'wind_speed_ms': float(self.wind_speed_input.value()),
             'wind_from_deg': float(self.wind_direction_input.value()),
             'nord2000_dtdz_c_per_1000m': float(self.dtdz_input.value()),
@@ -3064,6 +3138,20 @@ class SirenAnalysisApp(QMainWindow):
                 break
         self.model_combo.setCurrentIndex(model_idx)
 
+        # Restore the foliage method picker the same way (plain string
+        # userData here, not a tuple, but kept consistent with the
+        # model_combo pattern above).
+        target_method = parameters.get("foliage_method", "simplified")
+        method_idx = 0
+        for i in range(self.foliage_method_combo.count()):
+            if self.foliage_method_combo.itemData(i) == target_method:
+                method_idx = i
+                break
+        self.foliage_method_combo.setCurrentIndex(method_idx)
+        self.foliage_normal_threshold_slider.setValue(int(parameters.get("foliage_normal_threshold_pct", 80)))
+        self.foliage_dense_threshold_slider.setValue(int(parameters.get("foliage_dense_threshold_pct", 90)))
+        self._update_foliage_method_widgets_state()
+
         # Restore contour mode (no more menu actions to check - see the
         # three Calculate buttons on the Calculation tab)
         contour_mode = parameters.get("contour_mode", "individual")
@@ -3107,6 +3195,9 @@ class SirenAnalysisApp(QMainWindow):
         self.model_combo.setCurrentIndex(0)
         self.foliage_enabled_checkbox.setChecked(False)
         self.foliage_threshold_slider.setValue(70)
+        self.foliage_method_combo.setCurrentIndex(0)
+        self.foliage_normal_threshold_slider.setValue(80)
+        self.foliage_dense_threshold_slider.setValue(90)
         self.wind_speed_input.setValue(0.0)
         self.wind_direction_input.setValue(0.0)
         self.dtdz_input.setValue(0.0)
