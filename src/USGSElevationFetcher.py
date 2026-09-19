@@ -21,6 +21,13 @@ from rasterio.merge import merge
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import truststore
+# See CensusFetcherAPI.py's comment on this same call - makes requests'
+# TLS verification defer to the OS certificate store instead of certifi's
+# bundled list, needed for environments where something else (e.g.
+# antivirus HTTPS scanning) is trusted by Windows but not by certifi.
+truststore.inject_into_ssl()
+
 
 class USGSElevationFetcher:
     """

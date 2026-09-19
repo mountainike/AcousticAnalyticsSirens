@@ -1,8 +1,9 @@
 # Foliage Attenuation (ISO 9613-2 Annex A.2) — Design Decisions
 
 **Purpose:** Record the data sources, algorithm, and rationale agreed on for implementing foliage/forest
-attenuation (`A_fol`, part of `A_misc`). This is a design record for work not yet started — no code exists
-yet. Written so the decisions and the reasoning behind them survive independent of chat history.
+attenuation (`A_fol`, part of `A_misc`). A.2.2 (simplified method) is now implemented and verified end-to-end
+with real data (see §7); A.2.3 (detailed forestal-parameter method) is not yet built. Written so the decisions
+and the reasoning behind them survive independent of chat history.
 
 **Scope:** ISO 9613-2 foliage attenuation only (A.2.2 simplified method, and A.2.3 detailed forestal-parameter
 method for the 2024 edition). Nord2000's forest-scattering machinery is explicitly *not* part of this work —
@@ -30,9 +31,9 @@ differ only in how `d_f` is converted to dB (§5).
 
 | Data | Source | Resolution | Notes |
 |---|---|---|---|
-| Land cover | NLCD 2021 (`NLCD_2021_Land_Cover_L48`), via existing `NLCDFetcher` | 30 m | Already fetched/cached for impedance; reused here. |
-| % tree canopy cover | NLCD 2021 Tree Canopy (`NLCD_2021_Tree_Canopy_L48`), via existing `NLCDFetcher` | 30 m | Aligned to landcover — same WCS bbox/resolution request, confirmed same grid/transform/shape. |
-| Tree canopy height | **GLAD/Potapov global forest canopy height, 2019** (glad.umd.edu/dataset/gedi) | ~30 m (0.00025°) | New data source, not yet wired in — see §3. |
+| Land cover | NLCD 2021 (`NLCD_2021_Land_Cover_L48`), via existing `NLCDFetcher` | 30 m | Already fetched/cached for impedance; reused here. Also now cached separately as raw class codes under `self.rasters['NLCD']`. |
+| % tree canopy cover | NLCD 2021 Tree Canopy (`nlcd_tcc_conus_2021_v2021-4`), via existing `NLCDFetcher` | 30 m | Aligned to landcover — same WCS bbox/resolution request, confirmed same grid/transform/shape. Layer name corrected during implementation — MRLC had renamed the coverage from the originally-assumed `NLCD_2021_Tree_Canopy_L48`, confirmed via a live WCS GetCapabilities query. |
+| Tree canopy height | **GLAD/Potapov global forest canopy height, 2019** (glad.umd.edu/dataset/gedi), via new `GLADFetcher` | ~30 m (0.00025°) | Windowed remote read against the public continental mosaic (NAM/CONUS tile only) - no local download of the full continental file. Verified live against known-type locations (open water, pavement, urban core, dense forest) - see §7. |
 | Terrain elevation | USGS 3DEP, via existing `USGSElevationFetcher` | 10 m | Already loaded as `self.rasters['ELV']`. |
 
 ### Rejected/replaced options
@@ -202,14 +203,46 @@ three buckets — **not yet designed.** See open items below.
   height/source height/path length combinations, the TCC threshold gate, the missing-data graceful
   degradation path, and the Table A.1 lookup) - not committed as a repo test, one-off verification only.
 
+**Built (GLAD fetcher pass):**
+- `GLADFetcher.py` added - windowed remote read against GLAD/Potapov's public NAM (North America) continental
+  mosaic via `rasterio`'s `/vsicurl/`, no local download of the full continental file (confirmed live: a
+  ~10km×10km window reads in a few seconds). Only NAM is wired up (region selection via bounds verified by
+  actually opening the real remote file, not guessed) - matches this project's actual CONUS-only scope.
+  `StudyArea._init_tree_height_raster()` now uses it and populates `self.rasters['CHM']` for real.
+- **`truststore` added as a dependency**, invoked in `USGSElevationFetcher.py`/`NLCDFetcher.py`/
+  `CensusFetcherAPI.py` at import time. Root-caused, not guessed: on the deployment machine tested, every
+  `requests`-based HTTPS fetch in this project (not just GLAD) was failing certificate verification, because
+  local antivirus HTTPS-scanning software (confirmed: Avast Web/Mail Shield) injects its own root certificate
+  into Windows' trust store, which Python's `requests` (via its own bundled certifi list, not the OS store)
+  doesn't recognize. `truststore.inject_into_ssl()` makes Python defer to the OS trust store instead, which
+  fixes this with no verification actually disabled anywhere. Confirmed fixed: USGS elevation, NLCD, and
+  google.com all now pass full certificate verification that previously failed identically.
+- `GLADFetcher`'s `/vsicurl/` read is a separate network stack (GDAL's own, not Python's `requests`/`ssl`) that
+  `truststore` doesn't reach, and it does not validate correctly through the same injected root for reasons not
+  fully root-caused beyond that. Certificate verification is disabled for GDAL's reads specifically to
+  `glad.geog.umd.edu`, scoped inside a `rasterio.Env` context manager (`GLADFetcher._glad_env()`) - not applied
+  globally, and no other fetcher is affected. Accepted given what's actually at risk: an anonymous, unauthenticated,
+  read-only public-data download with no credentials or sensitive data involved.
+- Also fixed in passing: MRLC renamed the CONUS tree-canopy-cover WCS coverage at some point after
+  `NLCDFetcher.PRODUCTS` was written - `NLCD_2021_Tree_Canopy_L48` no longer exists on their server. Corrected
+  to the current name (`nlcd_tcc_conus_2021_v2021-4`), confirmed via a live WCS `GetCapabilities` query rather
+  than guessed.
+- **Verified live, end-to-end, with real data** (not just the earlier synthetic-raster test): GLAD height values
+  sanity-checked against known-type real-world locations (open ocean, an airport runway, downtown Asheville,
+  Great Smoky Mountains NP interior) - all physically plausible (pavement/urban ≈0m, GSMNP interior ≈33m,
+  consistent with GLAD's own documented ~30m height-saturation limitation for tall/old-growth forest). Then a
+  full real `StudyArea` → `PropagationPaths` → `ISO9613.calculate_miscellaneous()` run at the project's own
+  diagnostic test siren location completed with zero errors; it returned `d_f = 0` everywhere, which was
+  confirmed correct (not a bug) by checking the real NLCD data directly - that specific small test area is
+  overwhelmingly developed/urban land (1 forest-classified pixel out of 2,652 in the loaded raster).
+
 **Still open:**
-- **GLAD fetcher does not exist yet.** Until it's built and `_init_tree_height_raster()` populates
-  `self.rasters['CHM']`, foliage attenuation is fully wired end-to-end but always computes zero in practice
-  (the graceful-degradation path is always the one taken). This is the one remaining piece standing between
-  "mechanism is correct" and "produces real numbers."
 - **Table A.6 density-class cutoffs** (Light/Normal/Dense forest, for A.2.3) — deferred on purpose, next up.
   Needs a GUI-exposed threshold control distinct from the existing "is this forest at all" slider (§4) - a
   3-way split rather than binary. % canopy cover (and possibly height) thresholds for the 3 buckets undecided.
 - A.2.3 itself (the forestal-parameter detailed method, Table A.2-A.6, `K_lin` regression) is not implemented -
   `calculate_miscellaneous()` currently only ever does A.2.2, regardless of ISO edition selected.
 - GUI wiring for the 1996-vs-2024 foliage-mode selection (§1) is tracked in the separate GUI branch.
+- The GDAL/`vsicurl`-side TLS root cause (why it doesn't validate through the injected antivirus root the way
+  `truststore`-patched Python now does) isn't fully understood, just worked around - worth another look if this
+  ever needs to run somewhere the scoped bypass isn't acceptable.

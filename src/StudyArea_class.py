@@ -18,6 +18,7 @@ from scipy.spatial.distance import euclidean
 from USGSElevationFetcher import USGSElevationFetcher
 from NLCDFetcher import NLCDFetcher
 from CensusFetcherAPI import CensusFetcherAPI
+from GLADFetcher import GLADFetcher
 from shapely.geometry import Point
 
 def get_study_area_corners(siren_list, PADDING_METERS=10000):
@@ -121,6 +122,7 @@ class StudyArea:
         self.elevation_fetcher = USGSElevationFetcher(cache_dir=self.localPath)
         self.nlcd_fetcher = NLCDFetcher(cache_dir=self.localPath)
         self.census_fetcher = CensusFetcherAPI(cache_dir=self.localPath)
+        self.glad_fetcher = GLADFetcher(cache_dir=self.localPath)
 
         # Dictionary to store raster metadata and arrays
         self.rasters = {}
@@ -133,17 +135,12 @@ class StudyArea:
         self._init_impedance_raster(impedance_map)
         
         # Initialize foliage rasters if requested. CONUS only for now - PR has
-        # no MRLC tree-canopy layer and no GLAD-based tree-height fetcher yet
-        # either (see foliage_attenuation_design_spec.md); Nord2000 forestry
-        # is out of scope entirely (see same doc). Tree height
-        # (_init_tree_height_raster) is not yet re-enabled here - it still
-        # raises NotImplementedError until the GLAD fetcher exists (§2/§7 of
-        # the design doc); the forest mask (NLCD class + TCC%) and geometry
-        # walker are built to gracefully return zero foliage attenuation
-        # until 'CHM' is actually loaded, rather than fail the whole
-        # calculation.
+        # no MRLC tree-canopy layer and GLADFetcher only covers the NAM
+        # continental tile (see GLADFetcher.py); Nord2000 forestry is out of
+        # scope entirely (see foliage_attenuation_design_spec.md).
         if calcFoliage:
             self._init_tree_canopy_raster()
+            self._init_tree_height_raster()
         
         # Initialize census density GeoDataFrame if requested
         if calcCensus:
@@ -365,30 +362,53 @@ class StudyArea:
 
     def _init_tree_height_raster(self):
         """
-        Initialize tree height raster ('CHM' - canopy height model, metres).
-
-        Not implemented yet. NLCDFetcher previously mapped a 'tree_height'
-        product to MRLC's NLCD_2016_Tree_Canopy_Analytical_L48 layer, but
-        that layer is actually the raw/analytical version of the percent
-        tree CANOPY COVER product (same variable as 'TCC'), not a height
-        product - there is no national tree-height layer on MRLC/NLCD. That
-        mislabeled mapping has been removed from NLCDFetcher.PRODUCTS rather
-        than left in place, since silently loading cover-% values into a
-        raster labelled "metres" would be a worse failure mode than raising
-        here. The intended real source is GLAD/Potapov global forest canopy
-        height (glad.umd.edu/dataset/gedi, ~30m, 2019) - see
-        foliage_attenuation_design_spec.md §2/§7. Build a GLADFetcher
-        (matching NLCDFetcher/USGSElevationFetcher's fetch/cache pattern,
-        output confirmed as EPSG:4326) and populate self.rasters['CHM'] from
-        it here once that exists.
+        Initialize tree height raster ('CHM' - canopy height model, metres)
+        from GLAD/Potapov 2019 global forest canopy height data (NAM/CONUS
+        only - see GLADFetcher.py). Replaces a prior mapping to MRLC's
+        NLCD_2016_Tree_Canopy_Analytical_L48 layer, which was actually the
+        raw/analytical percent tree CANOPY COVER product (same variable as
+        'TCC'), not a height product - MRLC has no real national
+        tree-height layer. See foliage_attenuation_design_spec.md §2/§7.
         """
-        raise NotImplementedError(
-            "Tree height data source not yet implemented - see "
-            "foliage_attenuation_design_spec.md. Callers that need foliage "
-            "attenuation should check `'CHM' in study_area.rasters` and "
-            "degrade gracefully (zero foliage attenuation) rather than call "
-            "this directly."
+        unique_filename = self._create_unique_filename(
+            self.lower_left,
+            self.upper_right,
+            'AOI_GLAD_CHM'
         )
+
+        print(f"\nTREE HEIGHT: Fetching {unique_filename}...")
+
+        try:
+            height_path = self.glad_fetcher.fetch_canopy_height(
+                lower_left=self.lower_left,
+                upper_right=self.upper_right,
+                output_filename=unique_filename
+            )
+
+            print(f"   Loading tree height into memory...")
+            with rasterio.open(height_path) as src:
+                data = src.read(1)
+
+                self.rasters['CHM'] = {
+                    'data': data,
+                    'transform': src.transform,
+                    'crs': src.crs,
+                    'bounds': src.bounds,
+                    'shape': data.shape,
+                    'nodata': 103,  # GLAD: 101=water, 102=snow/ice, 103=nodata
+                    'resolution': src.res,
+                    'file_path': height_path
+                }
+
+            print(f"   ✅ Tree height loaded: {data.shape} ({data.dtype})")
+
+            valid_data = data[data < 100]  # exclude the 101/102/103 sentinels
+            if len(valid_data) > 0:
+                print(f"   Tree height: mean={np.mean(valid_data):.1f}m, max={np.max(valid_data):.1f}m")
+
+        except Exception as e:
+            print(f"   ❌ Failed to load tree height: {e}")
+            raise
 
     def _init_census_geodataframe(self):
         """

@@ -21,6 +21,13 @@ from rasterio.merge import merge
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import truststore
+# See CensusFetcherAPI.py's comment on this same call - makes requests'
+# TLS verification defer to the OS certificate store instead of certifi's
+# bundled list, needed for environments where something else (e.g.
+# antivirus HTTPS scanning) is trusted by Windows but not by certifi.
+truststore.inject_into_ssl()
+
 
 class NLCDFetcher:
     """
@@ -50,7 +57,18 @@ class NLCDFetcher:
         },
         'tree_canopy': {
             'layers': {
-                'CONUS': 'NLCD_2021_Tree_Canopy_L48'
+                # MRLC renamed this coverage at some point after this file
+                # was originally written - the old name
+                # 'NLCD_2021_Tree_Canopy_L48' no longer exists on their WCS
+                # (confirmed via a live GetCapabilities query: MRLC's
+                # current CONUS 2021 tree-canopy-cover coverage is named
+                # 'nlcd_tcc_conus_2021_v2021-4'). A matching PR layer now
+                # exists too ('nlcd_tcc_PRUSVI_2021_v2021-4'), contradicting
+                # this module's old assumption that PR has no tree-canopy
+                # layer at all - not wired up here since PR foliage stays
+                # out of scope (see foliage_attenuation_design_spec.md), but
+                # worth knowing this exists if that scope changes later.
+                'CONUS': 'nlcd_tcc_conus_2021_v2021-4'
             },
             'description': 'Tree Canopy Cover %',
             'nodata': 255
