@@ -605,11 +605,13 @@ function addFEMAOverlayControl(sirenDiv, siren) {
  */
 function toggleFEMAOverlay(sirenId, isVisible) {
     console.log(`toggleFEMAOverlay: ${sirenId}, visible: ${isVisible}`);
-    
+    const visibility = isVisible ? 'visible' : 'none';
+
     // Search contour layers array
     femaOverlayLayers.forEach(function(layerInfo) {
         if (layerInfo.sirenId === sirenId) {
-            layerInfo.layer.setMap(isVisible ? map : null);
+            map.setLayoutProperty(layerInfo.fillLayerId, 'visibility', visibility);
+            map.setLayoutProperty(layerInfo.lineLayerId, 'visibility', visibility);
             layerInfo.visible = isVisible;
             console.log(`Toggled FEMA overlay for siren ${sirenId}`);
         }
@@ -619,7 +621,8 @@ function toggleFEMAOverlay(sirenId, isVisible) {
     if (window.femaOverlayLayers) {
         window.femaOverlayLayers.forEach(function(layerInfo) {
             if (layerInfo.sirenId === sirenId) {
-                layerInfo.layer.setMap(isVisible ? map : null);
+                map.setLayoutProperty(layerInfo.fillLayerId, 'visibility', visibility);
+                map.setLayoutProperty(layerInfo.lineLayerId, 'visibility', visibility);
                 layerInfo.visible = isVisible;
                 console.log(`Toggled FEMA compliance overlay for ${sirenId}`);
             }

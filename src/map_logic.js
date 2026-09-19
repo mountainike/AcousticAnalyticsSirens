@@ -111,7 +111,6 @@ let pyqtBridge = null; // Python communication bridge object (QWebChannel)
 let activeSirenId = null; // ID of the currently selected/active siren
 let activeAnalysisPointId = null; // ID of the currently selected/active analysis point
 let pendingMoveMarker = null; // The marker (siren or analysis point) currently in "Move" mode awaiting a drag, or null - see beginPendingMove/cancelPendingMove
-let epzBoundaryLayer = null; // Stores the EPZ boundary data layer
 window.gisLayers = {}; // GIS Upload tab's persistent layers: id -> {type:'flat', polygon, infoWindow} or {type:'contour', dataLayers}. Independent of contourLayers/clearContours() below.
 
 // Constants used for siren categorization in the properties dialog
@@ -1512,46 +1511,54 @@ function displayFEMACompliant(geojsonString) {
         console.error("Map is not initialized. Cannot display FEMA compliant areas.");
         return;
     }
-    
+
+    if (!mapStyleLoaded) {
+        map.once('load', () => displayFEMACompliant(geojsonString));
+        return;
+    }
+
     console.log("Loading FEMA compliant areas for combined contour");
     window.femaOverlayLayers = [];
     try {
         const geojsonData = JSON.parse(geojsonString);
-        
+
         if (!geojsonData.features || geojsonData.features.length === 0) {
             console.log("No FEMA compliant areas found");
             return;
         }
-        
+
         console.log(`FEMA compliant overlay has ${geojsonData.features.length} feature(s)`);
-        
-        // Create data layer for compliant areas
-        const dataLayer = new google.maps.Data();
-        dataLayer.addGeoJson(geojsonData);
-        
-        // Style compliant areas with subtle green overlay
-        dataLayer.setStyle(function(feature) {
-            return {
-                fillColor: '#00FF00',      // Green fill
-                fillOpacity: 0.1,          // Very subtle
-                strokeColor: '#00AA00',    // Dark green boundary
-                strokeWeight: 1,           // Thin line
-                strokeOpacity: 0.3,
-                zIndex: 50  // Below non-compliant areas
-            };
+
+        const sourceId = 'fema-src-combined_compliant';
+        const fillLayerId = 'fema-fill-combined_compliant';
+        const lineLayerId = 'fema-line-combined_compliant';
+
+        // Subtle green overlay - added before the non-compliant layer so
+        // it renders underneath (MapLibre stacks layers in add order).
+        map.addSource(sourceId, { type: 'geojson', data: geojsonData });
+        map.addLayer({
+            id: fillLayerId,
+            type: 'fill',
+            source: sourceId,
+            paint: { 'fill-color': '#00FF00', 'fill-opacity': 0.1 }
         });
-        
-        // Add click handler
-        dataLayer.addListener('click', function(event) {
-            const properties = {};
-            event.feature.forEachProperty((value, key) => {
-                properties[key] = value;
-            });
-            
+        map.addLayer({
+            id: lineLayerId,
+            type: 'line',
+            source: sourceId,
+            paint: { 'line-color': '#00AA00', 'line-width': 1, 'line-opacity': 0.3 }
+        });
+
+        // Click handler - e.features[0].properties is already a plain
+        // object (MapLibre parses GeoJSON properties directly), unlike
+        // Google's Data API forEachProperty() iteration.
+        map.on('click', fillLayerId, function(e) {
+            const properties = e.features[0].properties;
+
             const area_m2 = properties.AREA_M2 || 0;
             const area_km2 = (area_m2 / 1e6).toFixed(2);
             const population = properties.POPULATION || 0;
-            
+
             const infoContent = `
                 <div style="font-family: Arial, sans-serif;">
                     <h3 style="margin: 0 0 10px 0; color: #00AA00;">✅ FEMA Compliant Area</h3>
@@ -1562,32 +1569,26 @@ function displayFEMACompliant(geojsonString) {
                     </p>
                 </div>
             `;
-            
-            const infowindow = new google.maps.InfoWindow({
-                content: infoContent,
-                position: event.latLng
-            });
-            
-            infowindow.open(map);
+
+            new maplibregl.Popup({ closeButton: true, closeOnClick: true })
+                .setLngLat(e.lngLat)
+                .setHTML(infoContent)
+                .addTo(map);
         });
-        
-        // Add to map
-        dataLayer.setMap(map);
-        
+
         // Store layer info for combined contour
-        if (!window.femaOverlayLayers) {
-            window.femaOverlayLayers = [];
-        }
         window.femaOverlayLayers.push({
             sirenId: 'combined_compliant',
             sirenName: 'Combined (Compliant)',
-            layer: dataLayer,
+            sourceId: sourceId,
+            fillLayerId: fillLayerId,
+            lineLayerId: lineLayerId,
             visible: true,
             type: 'compliant'
         });
-        
+
         console.log("FEMA compliant areas loaded successfully");
-        
+
     } catch (e) {
         console.error("Error displaying FEMA compliant areas:", e.message);
     }
@@ -1602,90 +1603,69 @@ function displayFEMANonCompliant(geojsonString) {
         console.error("Map is not initialized. Cannot display FEMA non-compliant areas.");
         return;
     }
-    
+
+    if (!mapStyleLoaded) {
+        map.once('load', () => displayFEMANonCompliant(geojsonString));
+        return;
+    }
+
     console.log("Loading FEMA non-compliant areas for combined contour");
-    
+
     try {
         const geojsonData = JSON.parse(geojsonString);
-        
+
         if (!geojsonData.features || geojsonData.features.length === 0) {
             console.log("No FEMA non-compliant areas found");
             return;
         }
-        
+
         console.log(`FEMA non-compliant overlay has ${geojsonData.features.length} feature(s)`);
-        
-        // Create data layer for non-compliant areas
-        const dataLayer = new google.maps.Data();
-        dataLayer.addGeoJson(geojsonData);
-        
-        // Style non-compliant areas with transparent white fill and solid white border
-        dataLayer.setStyle(function(feature) {
-            return {
-                fillColor: '#545353',      // White fill
-                fillOpacity: 0.4,          // 30% transparent
-                strokeColor: '#FFFFFF',    // White border
-                strokeWeight: 1,           // Thin line
-                strokeOpacity: 1.0,        // Solid border (non-transparent)
-                clickable: false,          // Don't block map clicks
-                zIndex: 1000
-            };
+
+        const sourceId = 'fema-src-combined_noncompliant';
+        const fillLayerId = 'fema-fill-combined_noncompliant';
+        const lineLayerId = 'fema-line-combined_noncompliant';
+
+        // Transparent white fill, solid white border - not clickable (the
+        // old version attached a click handler but also set
+        // clickable: false, which made it permanently unreachable; no
+        // click handler is attached here either, matching actual behavior).
+        map.addSource(sourceId, { type: 'geojson', data: geojsonData });
+        map.addLayer({
+            id: fillLayerId,
+            type: 'fill',
+            source: sourceId,
+            paint: { 'fill-color': '#545353', 'fill-opacity': 0.4 }
         });
-        
-        // Add click handler for info windows
-        dataLayer.addListener('click', function(event) {
-            const properties = {};
-            event.feature.forEachProperty((value, key) => {
-                properties[key] = value;
-            });
-            
-            const area_m2 = properties.AREA_M2 || 0;
-            const area_km2 = (area_m2 / 1e6).toFixed(2);
-            const population = properties.POPULATION || 0;
-            
-            const infoContent = `
-                <div style="font-family: Arial, sans-serif;">
-                    <h3 style="margin: 0 0 10px 0; color: #d9534f;">⚠️ FEMA Non-Compliant Area</h3>
-                    <p style="margin: 5px 0;"><strong>Area:</strong> ${area_m2.toLocaleString()} m² (${area_km2} km²)</p>
-                    <p style="margin: 5px 0;"><strong>Population:</strong> ${population.toLocaleString()}</p>
-                    <p style="margin: 5px 0; font-size: 12px; color: #666;">
-                        ${properties.DESCRIPTION || 'Area not meeting FEMA siren coverage requirements'}
-                    </p>
-                </div>
-            `;
-            
-            const infowindow = new google.maps.InfoWindow({
-                content: infoContent,
-                position: event.latLng
-            });
-            
-            infowindow.open(map);
+        map.addLayer({
+            id: lineLayerId,
+            type: 'line',
+            source: sourceId,
+            paint: { 'line-color': '#FFFFFF', 'line-width': 1, 'line-opacity': 1.0 }
         });
-        
-        // Add to map
-        dataLayer.setMap(map);
-        
+
         // Store layer info for combined contour
         if (!window.femaOverlayLayers) {
             window.femaOverlayLayers = [];
         }
-        
+
         window.femaOverlayLayers.push({
             sirenId: 'combined_noncompliant',
             sirenName: 'Combined (Non-Compliant)',
-            layer: dataLayer,
+            sourceId: sourceId,
+            fillLayerId: fillLayerId,
+            lineLayerId: lineLayerId,
             visible: true,
             type: 'noncompliant'
         });
-        
+
         console.log("FEMA non-compliant areas loaded successfully");
-        
+
         // Update the checkbox in the UI if it exists
         const femaCheckbox = document.getElementById('fema-combined_noncompliant');
         if (femaCheckbox) {
             femaCheckbox.checked = true;
         }
-        
+
     } catch (e) {
         console.error("Error displaying FEMA non-compliant areas:", e.message);
     }
@@ -1706,43 +1686,17 @@ function toggleEPZBoundary(isVisible) {
         console.error("Map not initialized");
         return;
     }
-    
-    if (!window.epzBoundaryPolygon) {
+
+    if (!window.epzBoundaryLayerIds) {
         console.warn("No EPZ boundary loaded to toggle");
         return;
     }
-    
-    // Simply show or hide the polygon
-    if (isVisible) {
-        window.epzBoundaryPolygon.setMap(map);
-    } else {
-        window.epzBoundaryPolygon.setMap(null);
-    }
-    
+
+    const visibility = isVisible ? 'visible' : 'none';
+    map.setLayoutProperty(window.epzBoundaryLayerIds.fillLayerId, 'visibility', visibility);
+    map.setLayoutProperty(window.epzBoundaryLayerIds.lineLayerId, 'visibility', visibility);
+
     console.log("EPZ boundary visibility set to:", isVisible);
-}
-
-/**
- * Toggle FEMA compliance overlay visibility
- * Called from Python when the FEMA overlay checkbox is toggled
- */
-function toggleFEMAOverlay(isVisible) {
-    if (!map) {
-        console.error("Map not initialized");
-        return;
-    }
-
-    if (!window.femaOverlayLayers || window.femaOverlayLayers.length === 0) {
-        console.warn("No FEMA overlay layers loaded to toggle");
-        return;
-    }
-
-    window.femaOverlayLayers.forEach(function(entry) {
-        entry.layer.setMap(isVisible ? map : null);
-        entry.visible = isVisible;
-    });
-
-    console.log("FEMA overlay visibility set to:", isVisible);
 }
 
 /**
@@ -1754,74 +1708,73 @@ function displayEPZBoundary(geojsonStr) {
         console.error("Map not initialized");
         return;
     }
-    
+
+    if (!mapStyleLoaded) {
+        map.once('load', () => displayEPZBoundary(geojsonStr));
+        return;
+    }
+
     try {
         // Remove existing EPZ boundary if present
-        if (window.epzBoundaryPolygon) {
-            window.epzBoundaryPolygon.setMap(null);
-            window.epzBoundaryPolygon = null;
+        if (window.epzBoundaryLayerIds) {
+            removeContourLevelLayer(
+                window.epzBoundaryLayerIds.sourceId,
+                window.epzBoundaryLayerIds.fillLayerId,
+                window.epzBoundaryLayerIds.lineLayerId
+            );
+            window.epzBoundaryLayerIds = null;
         }
-        
+
         // Parse the GeoJSON
         const geojsonData = JSON.parse(geojsonStr);
-        
+
         if (!geojsonData.features || geojsonData.features.length === 0) {
             console.error("No features in EPZ GeoJSON");
             return;
         }
-        
-        // Get the first feature's geometry
-        const geometry = geojsonData.features[0].geometry;
-        
-        // Convert GeoJSON coordinates to Google Maps format
-        let paths = [];
-        
-        if (geometry.type === 'Polygon') {
-            // Single polygon - take the outer ring (first array)
-            paths = geometry.coordinates[0].map(coord => ({
-                lat: coord[1],
-                lng: coord[0]
-            }));
-        } else if (geometry.type === 'MultiPolygon') {
-            // MultiPolygon - take the first polygon's outer ring
-            paths = geometry.coordinates[0][0].map(coord => ({
-                lat: coord[1],
-                lng: coord[0]
-            }));
-        }
-        
-        if (paths.length === 0) {
-            console.error("Could not extract coordinates from EPZ geometry");
-            return;
-        }
-        
-        // Create polygon with non-clickable property
-        window.epzBoundaryPolygon = new google.maps.Polygon({
-            paths: paths,
-            strokeColor: '#FF6600',     // Darker orange border
-            strokeWeight: 3,            // Thick border
-            strokeOpacity: 0.8,
-            fillColor: '#FFA500',       // Orange fill
-            fillOpacity: 0.15,          // Semi-transparent
-            clickable: false,           // CRITICAL: Don't block mouse events!
-            zIndex: 1000,               // Above contours
-            map: map
+
+        const sourceId = 'epz-src-boundary';
+        const fillLayerId = 'epz-fill-boundary';
+        const lineLayerId = 'epz-line-boundary';
+
+        map.addSource(sourceId, { type: 'geojson', data: geojsonData });
+        map.addLayer({
+            id: fillLayerId,
+            type: 'fill',
+            source: sourceId,
+            paint: { 'fill-color': '#FFA500', 'fill-opacity': 0.15 }
         });
-        
-        // Fit map to show the boundary
-        const bounds = new google.maps.LatLngBounds();
-        paths.forEach(point => {
-            bounds.extend(point);
+        map.addLayer({
+            id: lineLayerId,
+            type: 'line',
+            source: sourceId,
+            paint: { 'line-color': '#FF6600', 'line-width': 3, 'line-opacity': 0.8 }
         });
-        
-        if (!bounds.isEmpty()) {
-            map.fitBounds(bounds);
+
+        window.epzBoundaryLayerIds = { sourceId, fillLayerId, lineLayerId };
+
+        // Fit map to show every ring of every feature, not just the first
+        const bounds = new maplibregl.LngLatBounds();
+        let hasCoords = false;
+        geojsonData.features.forEach(feature => {
+            const geometry = feature.geometry;
+            if (!geometry) return;
+            const polygons = geometry.type === 'MultiPolygon' ? geometry.coordinates : [geometry.coordinates];
+            polygons.forEach(rings => {
+                rings.forEach(ring => {
+                    ring.forEach(coord => {
+                        bounds.extend(coord);
+                        hasCoords = true;
+                    });
+                });
+            });
+        });
+
+        if (hasCoords) {
+            map.fitBounds(bounds, { padding: 40 });
         }
-        
-        // Store reference for toggling
-        epzBoundaryLayer = window.epzBoundaryPolygon;
-        
-        console.log("EPZ boundary displayed successfully (as Polygon)");
+
+        console.log("EPZ boundary displayed successfully");
 
     } catch (e) {
         console.error("Error displaying EPZ boundary:", e);
