@@ -132,14 +132,18 @@ class StudyArea:
         impedance_map = self._load_nlcd_impedance_map(csv_filename=self._impedance_preset_csv_filename())
         self._init_impedance_raster(impedance_map)
         
-        # Initialize foliage rasters if requested
-        # TODO: Re-enable once tree canopy/height support is revisited. Disabled
-        # for all regions for now — MRLC has no tree-height layer for Puerto Rico
-        # at all, and PR tree canopy % (nlcd_tcc_PRUSVI_* series) isn't wired
-        # into NLCDFetcher yet.
-        # if calcFoliage:
-        #     self._init_tree_canopy_raster()
-        #     self._init_tree_height_raster()
+        # Initialize foliage rasters if requested. CONUS only for now - PR has
+        # no MRLC tree-canopy layer and no GLAD-based tree-height fetcher yet
+        # either (see foliage_attenuation_design_spec.md); Nord2000 forestry
+        # is out of scope entirely (see same doc). Tree height
+        # (_init_tree_height_raster) is not yet re-enabled here - it still
+        # raises NotImplementedError until the GLAD fetcher exists (§2/§7 of
+        # the design doc); the forest mask (NLCD class + TCC%) and geometry
+        # walker are built to gracefully return zero foliage attenuation
+        # until 'CHM' is actually loaded, rather than fail the whole
+        # calculation.
+        if calcFoliage:
+            self._init_tree_canopy_raster()
         
         # Initialize census density GeoDataFrame if requested
         if calcCensus:
@@ -236,7 +240,7 @@ class StudyArea:
             print(f"   Converting land cover to impedance values...")
             with rasterio.open(nlcd_path) as src:
                 nlcd_data = src.read(1)
-                
+
                 # Convert NLCD codes to impedance values
                 impedance_data = self._nlcd_to_impedance(nlcd_data, impedance_map, default_value)
 
@@ -250,6 +254,27 @@ class StudyArea:
                     'resolution': src.res,
                     'file_path': nlcd_path
                 }
+
+                # Also cache the raw NLCD class codes (not just the
+                # impedance-mapped values) under 'NLCD', reusing this same
+                # fetch - the foliage forest mask (see
+                # foliage_attenuation_design_spec.md) needs the actual class
+                # codes (41/42/43/90) rather than the derived G-factor, and
+                # this is the same file already opened above, so it costs
+                # nothing extra. Only cache once (first call wins) since
+                # ensure_nord2000_impedance_raster() re-enters this method
+                # with a different raster_key against the same land cover.
+                if 'NLCD' not in self.rasters:
+                    self.rasters['NLCD'] = {
+                        'data': nlcd_data,
+                        'transform': src.transform,
+                        'crs': src.crs,
+                        'bounds': src.bounds,
+                        'shape': nlcd_data.shape,
+                        'nodata': 0,
+                        'resolution': src.res,
+                        'file_path': nlcd_path
+                    }
 
             print(f"   ✅ Impedance loaded ({raster_key}): {impedance_data.shape} ({impedance_data.dtype})")
 
@@ -340,53 +365,30 @@ class StudyArea:
 
     def _init_tree_height_raster(self):
         """
-        Initialize tree height raster from NLCD.
-        
-        Downloads NLCD tree canopy height data (meters).
+        Initialize tree height raster ('CHM' - canopy height model, metres).
+
+        Not implemented yet. NLCDFetcher previously mapped a 'tree_height'
+        product to MRLC's NLCD_2016_Tree_Canopy_Analytical_L48 layer, but
+        that layer is actually the raw/analytical version of the percent
+        tree CANOPY COVER product (same variable as 'TCC'), not a height
+        product - there is no national tree-height layer on MRLC/NLCD. That
+        mislabeled mapping has been removed from NLCDFetcher.PRODUCTS rather
+        than left in place, since silently loading cover-% values into a
+        raster labelled "metres" would be a worse failure mode than raising
+        here. The intended real source is GLAD/Potapov global forest canopy
+        height (glad.umd.edu/dataset/gedi, ~30m, 2019) - see
+        foliage_attenuation_design_spec.md §2/§7. Build a GLADFetcher
+        (matching NLCDFetcher/USGSElevationFetcher's fetch/cache pattern,
+        output confirmed as EPSG:4326) and populate self.rasters['CHM'] from
+        it here once that exists.
         """
-        unique_filename = self._create_unique_filename(
-            self.lower_left,
-            self.upper_right,
-            'AOI_NLCD_HEIGHT'
+        raise NotImplementedError(
+            "Tree height data source not yet implemented - see "
+            "foliage_attenuation_design_spec.md. Callers that need foliage "
+            "attenuation should check `'CHM' in study_area.rasters` and "
+            "degrade gracefully (zero foliage attenuation) rather than call "
+            "this directly."
         )
-        
-        print(f"\nTREE HEIGHT: Fetching {unique_filename}...")
-        
-        try:
-            # Fetch NLCD tree height data
-            height_path = self.nlcd_fetcher.fetch_nlcd(
-                lower_left=self.lower_left,
-                upper_right=self.upper_right,
-                output_filename=unique_filename,
-                product='tree_height'
-            )
-            
-            # Load tree height data
-            print(f"   Loading tree height into memory...")
-            with rasterio.open(height_path) as src:
-                data = src.read(1)
-                
-                self.rasters['CHM'] = {
-                    'data': data,
-                    'transform': src.transform,
-                    'crs': src.crs,
-                    'bounds': src.bounds,
-                    'shape': data.shape,
-                    'nodata': 255,
-                    'resolution': src.res,
-                    'file_path': height_path
-                }
-            
-            print(f"   ✅ Tree height loaded: {data.shape} ({data.dtype})")
-            
-            # Print height statistics
-            valid_data = data[data != 255]
-            if len(valid_data) > 0:
-                print(f"   Tree height: mean={np.mean(valid_data):.1f}m, max={np.max(valid_data):.1f}m")
-            
-        except Exception as e:
-            print(f"   ❌ Failed to load tree height: {e}")
-            raise
 
     def _init_census_geodataframe(self):
         """
@@ -804,6 +806,91 @@ class StudyArea:
         
         # Reshape to (n_receivers, num_samples)
         return samples_flat.reshape(n_receivers, num_samples)
+
+    def batch_radial_samples(self, origin_lats, origin_lons, bearings_deg,
+                              distances_m, raster_key, interpolate=False):
+        """
+        Sample a raster at points projected outward from per-path origins by
+        given bearings and a shared set of fixed real-world distances.
+
+        Unlike batch_line_samples() (which interpolates a fixed number of
+        points between a source and each receiver, so sample spacing scales
+        with total path length), this steps a fixed distance regardless of
+        how long the overall path is. Used by the foliage 15-degree-line
+        walker (PropagationPaths.precompute_foliage) to step outward from
+        the source - or inward from each receiver along its own reverse
+        bearing - at fixed 10m increments, bounded to ~200m, independent of
+        the source-to-receiver distance. See foliage_attenuation_design_spec.md §5.
+
+        Args:
+            origin_lats, origin_lons: scalar or (n_paths,) array - starting
+                point(s). Pass scalars for one shared origin (e.g. the
+                source); pass per-path arrays for per-path origins (e.g.
+                each receiver walking back toward the source).
+            bearings_deg: (n_paths,) array - compass bearing, clockwise from
+                north, to project distances along.
+            distances_m: (n_steps,) array - distances to sample at, shared
+                across all paths.
+            raster_key: which raster to sample.
+            interpolate: bilinear if True, nearest-neighbor if False.
+
+        Returns:
+            np.ndarray of shape (n_paths, n_steps)
+        """
+        if raster_key not in self.rasters:
+            raise ValueError(f"Raster '{raster_key}' not loaded")
+
+        bearings_deg = np.asarray(bearings_deg, dtype=np.float64)
+        distances_m = np.asarray(distances_m, dtype=np.float64)
+        n_paths = len(bearings_deg)
+        n_steps = len(distances_m)
+
+        origin_lats = np.atleast_1d(np.asarray(origin_lats, dtype=np.float64))
+        origin_lons = np.atleast_1d(np.asarray(origin_lons, dtype=np.float64))
+        if len(origin_lats) == 1:
+            origin_lats = np.full(n_paths, origin_lats[0])
+        if len(origin_lons) == 1:
+            origin_lons = np.full(n_paths, origin_lons[0])
+
+        # Vectorized spherical destination-point formula (same R as the
+        # Haversine distance/bearing calc in PropagationPaths.precompute_geometry).
+        R = 6371000.0
+        lat1 = np.radians(origin_lats)[:, np.newaxis]        # (n_paths, 1)
+        lon1 = np.radians(origin_lons)[:, np.newaxis]        # (n_paths, 1)
+        bearing = np.radians(bearings_deg)[:, np.newaxis]    # (n_paths, 1)
+        d_over_r = (distances_m / R)[np.newaxis, :]          # (1, n_steps)
+
+        lat2 = np.arcsin(
+            np.sin(lat1) * np.cos(d_over_r) +
+            np.cos(lat1) * np.sin(d_over_r) * np.cos(bearing)
+        )
+        lon2 = lon1 + np.arctan2(
+            np.sin(bearing) * np.sin(d_over_r) * np.cos(lat1),
+            np.cos(d_over_r) - np.sin(lat1) * np.sin(lat2)
+        )
+
+        lats_flat = np.degrees(lat2).ravel()   # (n_paths * n_steps,)
+        lons_flat = np.degrees(lon2).ravel()
+
+        raster = self.rasters[raster_key]
+        nodata = raster['nodata'] if raster['nodata'] is not None else np.nan
+        rows, cols = rowcol(raster['transform'], lons_flat, lats_flat)
+        rows = np.asarray(rows)
+        cols = np.asarray(cols)
+
+        samples_flat = np.full(rows.shape, nodata, dtype=np.float64)
+
+        if not interpolate:
+            rows_int = np.round(rows).astype(int)
+            cols_int = np.round(cols).astype(int)
+            valid = ((rows_int >= 0) & (rows_int < raster['shape'][0]) &
+                      (cols_int >= 0) & (cols_int < raster['shape'][1]))
+            samples_flat[valid] = raster['data'][rows_int[valid], cols_int[valid]]
+        else:
+            for i in range(len(rows)):
+                samples_flat[i] = self._bilinear_interpolate(raster, rows[i], cols[i])
+
+        return samples_flat.reshape(n_paths, n_steps)
 
     # ============================================================================
     # LEGACY COMPATIBILITY PROPERTIES

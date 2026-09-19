@@ -54,14 +54,15 @@ class NLCDFetcher:
             },
             'description': 'Tree Canopy Cover %',
             'nodata': 255
-        },
-        'tree_height': {
-            'layers': {
-                'CONUS': 'NLCD_2016_Tree_Canopy_Analytical_L48'
-            },
-            'description': 'Tree Canopy Height (meters)',
-            'nodata': 255
         }
+        # No 'tree_height' entry: a prior mapping to
+        # NLCD_2016_Tree_Canopy_Analytical_L48 was removed because that
+        # layer is actually the raw/analytical percent tree CANOPY COVER
+        # product (same variable as 'tree_canopy' above), not a height
+        # product - MRLC has no national tree-height layer. Tree height
+        # comes from a separate source (GLAD/Potapov canopy height, not
+        # MRLC) - see foliage_attenuation_design_spec.md and
+        # StudyArea._init_tree_height_raster().
     }
 
     # Puerto Rico + surrounding islands (Vieques, Culebra), generous bounding box

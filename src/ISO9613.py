@@ -545,36 +545,96 @@ def calculate_miscellaneous(paths, source_levels: np.ndarray,
     """
     Calculate miscellaneous attenuation (foliage, buildings, etc.).
 
-    PLACEHOLDER for foliage/buildings - always returns zero for now,
-    regardless of 'foliage_enabled'. The GUI's "Use foliage model?"
-    toggle and canopy-cover threshold slider are wired through to
-    'foliage_enabled'/'foliage_threshold_pct' here (and into the
-    calculation metadata manifest) so the setting is recorded and this
-    is the intended hook point - the actual NLCD-forest-classification +
-    Annex A.5 attenuation math is still TODO (see TODO.txt).
+    Implements ISO 9613-2 Annex A.2.2 (simplified foliage attenuation,
+    Table A.1), using the foliage path length d_f = d1+d2 that
+    PropagationPaths.precompute_foliage() computes via the 15-degree-line
+    construction - see foliage_attenuation_design_spec.md. A.2.3 (2024's
+    detailed forestal-parameter method, Table A.6) is not implemented yet
+    (next up - see TODO.txt). Buildings/industrial-site attenuation
+    (Annex A.3/A.4) remain unimplemented placeholders (always zero).
 
     Args:
-        paths: PropagationPaths object with pre-computed data
+        paths: PropagationPaths object with pre-computed data. Needs
+            paths.foliage_path_length_m (i.e. precompute_all() was called
+            with include_foliage=True) for foliage attenuation to be
+            non-zero; falls back to zero with a note if it wasn't computed.
         source_levels: Source spectrum [frequencies, levels]
         parameters: Dict with calculation parameters. 'foliage_enabled'
-            (bool, default False) and 'foliage_threshold_pct' (0-100,
-            default 70) - read here but not yet acted on.
+            (bool, default False) gates whether foliage attenuation is
+            applied at all.
 
     Returns:
         np.ndarray: Miscellaneous attenuation in dB, shape (n_receivers, n_frequencies)
     """
     n_receivers = paths.n_paths
-    n_frequencies = len(source_levels[0, :])
+    frequencies = source_levels[0, :]
+    n_frequencies = len(frequencies)
 
-    if parameters.get('foliage_enabled', False):
-        print("  NOTE: Foliage model is enabled in the GUI, but the foliage "
-              "attenuation calculation is not implemented yet - "
-              "calculate_miscellaneous() is still returning zero.")
-
-    # Placeholder: no miscellaneous attenuation
     Amisc = np.zeros((n_receivers, n_frequencies))
 
+    if not parameters.get('foliage_enabled', False):
+        return Amisc
+
+    d_f = getattr(paths, 'foliage_path_length_m', None)
+    if d_f is None:
+        print("  NOTE: Foliage model is enabled in the GUI, but "
+              "PropagationPaths.precompute_all() wasn't called with "
+              "include_foliage=True - calculate_miscellaneous() is "
+              "returning zero foliage attenuation.")
+        return Amisc
+
+    Amisc += _calculate_foliage_attenuation(d_f, frequencies)
+
     return Amisc
+
+
+# Table A.1 (ISO 9613-2:2024 Annex A.2.2 - unchanged from the 1996 edition):
+# attenuation of an octave band of noise due to propagation a distance d_f
+# through dense foliage.
+_FOLIAGE_OCTAVE_FREQS = np.array([63, 125, 250, 500, 1000, 2000, 4000, 8000])
+_FOLIAGE_TABLE_A1_DB_10_20M = np.array([0, 0, 1, 1, 1, 1, 2, 3], dtype=np.float64)
+_FOLIAGE_TABLE_A1_DB_PER_M_20_200M = np.array(
+    [0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.09, 0.12]
+)
+
+
+def _calculate_foliage_attenuation(d_f: np.ndarray, frequencies: np.ndarray) -> np.ndarray:
+    """
+    Table A.1 lookup: 0 dB below 10m, fixed per-band dB values for
+    10m <= d_f < 20m, per-band dB/m rates for 20m <= d_f <= 200m (capped at
+    the 200m rate beyond that - "for path lengths greater than 200m... the
+    attenuation for 200m should be used"). Vectorized over receivers, then
+    interpolated from the 8 octave bands onto the requested frequency grid
+    the same way calculate_ground_attenuation does.
+
+    Args:
+        d_f: (n_receivers,) foliage path length in metres
+        frequencies: (n_frequencies,) requested output frequencies
+
+    Returns:
+        np.ndarray (n_receivers, n_frequencies)
+    """
+    n_receivers = len(d_f)
+    d_f_capped = np.minimum(d_f, 200.0)
+
+    Afol_octave = np.zeros((n_receivers, 8))
+
+    in_short_band = (d_f_capped >= 10.0) & (d_f_capped < 20.0)
+    Afol_octave[in_short_band, :] = _FOLIAGE_TABLE_A1_DB_10_20M
+
+    in_long_band = d_f_capped >= 20.0
+    Afol_octave[in_long_band, :] = (
+        d_f_capped[in_long_band, np.newaxis] * _FOLIAGE_TABLE_A1_DB_PER_M_20_200M[np.newaxis, :]
+    )
+    # d_f < 10m stays zero, per Table A.1's own stated range.
+
+    Afol = np.empty((n_receivers, len(frequencies)))
+    log_freqs = np.log10(frequencies)
+    log_octave_freqs = np.log10(_FOLIAGE_OCTAVE_FREQS)
+    for i in range(n_receivers):
+        Afol[i, :] = np.interp(log_freqs, log_octave_freqs, Afol_octave[i, :])
+
+    return Afol
 
 
 # =============================================================================
