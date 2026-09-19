@@ -13,6 +13,9 @@ Author: Bruce (with Claude assistance)
 import colorsys
 from typing import List, Optional, Tuple
 
+import matplotlib
+import matplotlib.colors
+
 # Reconciled from the previous hardcoded thresholds in map_logic.js/
 # contour_controls.js getColorForLevel() (level >= 40/50/.../120 -> fixed
 # color, flat below 40 and flat across 100-120). Anchors below reproduce
@@ -94,3 +97,46 @@ def default_colors_for_levels(
 ) -> List[Tuple[float, str]]:
     """Convenience: (level, color) pairs for a list of levels, sorted ascending."""
     return [(lvl, interpolate_color(lvl, anchors)) for lvl in sorted(levels)]
+
+
+# Named color palettes for the Contour Levels dialog's "Apply Palette to
+# All" picker. 'Traffic Light' is the original hand-rolled anchor set
+# above (interpolated in HLS space, see interpolate_color); every other
+# entry names a real matplotlib colormap (matplotlib is already a project
+# dependency - requirements.txt), sampled evenly across the sorted levels
+# in colors_for_levels() below instead of anchor-interpolated. Viridis/
+# Plasma/Inferno/Magma/Cividis are perceptually uniform - a genuinely
+# better default for reading dB bands at a glance than a rainbow scale.
+PALETTES = {
+    'Traffic Light': TRAFFIC_LIGHT,
+    'Viridis': 'viridis',
+    'Plasma': 'plasma',
+    'Inferno': 'inferno',
+    'Magma': 'magma',
+    'Cividis': 'cividis',
+    'Jet': 'jet',
+    'Turbo': 'turbo',
+    'Cool-Warm': 'coolwarm',
+    'Spectral': 'Spectral',
+}
+
+
+def colors_for_levels(levels: List[float], palette_name: str = 'Traffic Light') -> List[Tuple[float, str]]:
+    """
+    (level, color) pairs for a list of levels, sorted ascending, using the
+    named palette from PALETTES. 'Traffic Light' interpolates between its
+    anchor points (see interpolate_color); every other named palette is a
+    matplotlib colormap sampled at N evenly-spaced points for N levels.
+    Falls back to Traffic Light for an unrecognized name.
+    """
+    sorted_levels = sorted(levels)
+    palette = PALETTES.get(palette_name, TRAFFIC_LIGHT)
+
+    if isinstance(palette, list):
+        return default_colors_for_levels(sorted_levels, anchors=palette)
+
+    cmap = matplotlib.colormaps[palette]
+    n = len(sorted_levels)
+    samples = [0.5] if n == 1 else [i / (n - 1) for i in range(n)]
+    colors = [matplotlib.colors.to_hex(cmap(t)).upper() for t in samples]
+    return list(zip(sorted_levels, colors))

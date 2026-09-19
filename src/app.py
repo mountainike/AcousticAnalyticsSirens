@@ -378,17 +378,35 @@ class SirenAnalysisApp(QMainWindow):
         self.details_editor.properties_saved.connect(self._save_properties_to_js)
         
     def _setup_dockable_panels(self):
-        # --- Control Panel (Right Dock) ---
-        self.control_dock = QDockWidget("Controls and Status", self)
-        self.control_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
+        """
+        Builds the four dockable panels replacing the old single "Controls
+        and Status" dock + one 6-tab QTabWidget: Scenario Setup (Sirens,
+        Analysis Points), Calculation (one consolidated tab with a model
+        dropdown), Overlays & Analysis (FEMA), and Layers (the GIS Upload
+        panel, promoted out of tab-hood - it's a live control surface
+        people toggle constantly, not a configure-once tab). Each is
+        independently draggable/floatable/closeable via normal Qt dock
+        mechanics; the View menu (_setup_menu_bar) can reopen any of them.
+        """
+        self.scenario_dock = QDockWidget("Scenario Setup", self)
+        self.scenario_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.scenario_dock.setWidget(self._build_scenario_setup_tab_widget())
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.scenario_dock)
 
-        self.control_widget = QWidget()
-        self.control_layout = QVBoxLayout(self.control_widget)
-        
-        self._add_calculation_tab(self.control_layout)
-        
-        self.control_dock.setWidget(self.control_widget)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.control_dock)
+        self.calculation_dock = QDockWidget("Calculation", self)
+        self.calculation_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.calculation_dock.setWidget(self._build_calculation_tab())
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.calculation_dock)
+
+        self.overlays_dock = QDockWidget("Overlays & Analysis", self)
+        self.overlays_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.overlays_dock.setWidget(self._build_overlays_tab_widget())
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.overlays_dock)
+
+        self.layers_dock = QDockWidget("Layers", self)
+        self.layers_dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.layers_dock.setWidget(self._build_layers_panel())
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.layers_dock)
 
     def _build_analysis_points_tab(self, tab_widget):
         """
@@ -453,9 +471,10 @@ class SirenAnalysisApp(QMainWindow):
 
         tab_widget.addTab(points_tab, "Analysis Points")
 
-    def _add_calculation_tab(self, layout):
+    def _build_scenario_setup_tab_widget(self):
+        """Builds the Scenario Setup dock's content: Sirens + Analysis Points tabs."""
         tab_widget = QTabWidget()
-        
+
         # --- Siren Management Tab ---
         siren_tab = QWidget()
         siren_layout = QVBoxLayout(siren_tab)
@@ -488,13 +507,41 @@ class SirenAnalysisApp(QMainWindow):
         # --- Analysis Points Tab ---
         self._build_analysis_points_tab(tab_widget)
 
-        # --- Calculation Setup Tab ---
+        return tab_widget
+
+    def _build_calculation_tab(self):
+        """
+        Builds the consolidated Calculation tab: one model dropdown (ISO
+        9613-2:1996, ISO 9613-2:2024, Nord2000 - three flat/equal choices,
+        not a nested edition sub-toggle, since 1996 vs 2024 results diverge
+        enough to warrant separate treatment) plus one shared widget set,
+        with model-specific fields greyed out (setEnabled(False), not
+        hidden, so the layout stays stable) depending on the current
+        selection - see _on_model_changed.
+        """
         calc_tab = QWidget()
         calc_layout = QFormLayout(calc_tab)
-        
+
+        def add_separator():
+            separator = QFrame()
+            separator.setFrameShape(QFrame.Shape.HLine)
+            separator.setFrameShadow(QFrame.Shadow.Sunken)
+            calc_layout.addRow(separator)
+
+        # --- Model selector ---
+        self.model_combo = QComboBox()
+        self.model_combo.addItem("ISO 9613-2:1996 (classic)", userData=('ISO9613', '1996'))
+        self.model_combo.addItem("ISO 9613-2:2024 (updated formulas)", userData=('ISO9613', '2024'))
+        self.model_combo.addItem("Nord2000", userData=('Nord2000', None))
+        self.model_combo.currentIndexChanged.connect(self._on_model_changed)
+        calc_layout.addRow("Model:", self.model_combo)
+
+        add_separator()
+
+        # --- Shared fields (field-identical across all three models) ---
         self.grid_spacing_input = QLineEdit("100")
         calc_layout.addRow("Grid Spacing (meters):", self.grid_spacing_input)
-        
+
         self.grid_height_input = QLineEdit("1.4")
         calc_layout.addRow("Grid Height (meters):", self.grid_height_input)
 
@@ -504,36 +551,42 @@ class SirenAnalysisApp(QMainWindow):
         self.calc_distance_input.setDecimals(0)  # Whole numbers only
         self.calc_distance_input.setSuffix(" m")
         calc_layout.addRow("Max Calc Dist. (meters):", self.calc_distance_input)
-        
+
         self.feature_size_input = QLineEdit("7")
         calc_layout.addRow("Smallest Feature (acres):", self.feature_size_input)
-        
-        # Add a separator line between grid and atmospheric parameters
-        from PyQt6.QtWidgets import QFrame # Import QFrame locally if not in top imports
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFrameShadow(QFrame.Shadow.Sunken)
-        calc_layout.addRow(separator)
-        # --------------------------
 
-        # NEW: Atmospheric parameters
         self.temperature_input = QLineEdit("20")
         calc_layout.addRow("Temperature (°C):", self.temperature_input)
-        
+
         self.humidity_input = QLineEdit("50")
         calc_layout.addRow("Relative Humidity (%):", self.humidity_input)
-        
+
         self.pressure_input = QLineEdit("101.325")
         calc_layout.addRow("Atm Pressure (kPa):", self.pressure_input)
-        
+
+        add_separator()
+
+        # Wind direction - shared by Nord2000 and ISO9613:2024. ISO
+        # 9613-2:2024 Annex C defines a real angular wind distribution term
+        # (unlike 1996, which has none); the calculation isn't implemented
+        # yet (see TODO.txt), but the GUI is built ready for it now. Until
+        # that calc lands this behaves like foliage_enabled_checkbox below:
+        # present and recorded, not yet consumed by the math.
+        self.wind_direction_input = QDoubleSpinBox()
+        self.wind_direction_input.setRange(0, 360)
+        self.wind_direction_input.setDecimals(0)
+        self.wind_direction_input.setSuffix(" deg")
+        self.wind_direction_input.setToolTip(
+            "Meteorological convention: direction the wind is blowing FROM "
+            "(e.g. 270 = wind from the west)."
+        )
+        calc_layout.addRow("Wind From Direction:", self.wind_direction_input)
+
+        add_separator()
+
+        # --- ISO9613-only fields ---
         self.C0_input = QLineEdit("3")
         calc_layout.addRow("C0 (parameter for Cmet):", self.C0_input)
-
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFrameShadow(QFrame.Shadow.Sunken)
-        calc_layout.addRow(separator)
-        # --------------------------
 
         # Foliage attenuation - GUI scaffolding only for now. The threshold
         # slider picks the minimum NLCD tree-canopy-cover percentage a cell
@@ -555,215 +608,105 @@ class SirenAnalysisApp(QMainWindow):
         self.foliage_threshold_label = QLabel("70% canopy cover")
         self.foliage_threshold_slider.valueChanged.connect(
             lambda v: self.foliage_threshold_label.setText(f"{v}% canopy cover"))
-        self.foliage_enabled_checkbox.toggled.connect(self.foliage_threshold_slider.setEnabled)
+        self.foliage_enabled_checkbox.toggled.connect(self._on_foliage_toggled)
 
         foliage_slider_row = QHBoxLayout()
         foliage_slider_row.addWidget(self.foliage_threshold_slider)
         foliage_slider_row.addWidget(self.foliage_threshold_label)
         calc_layout.addRow("Foliage canopy-cover threshold:", foliage_slider_row)
 
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFrameShadow(QFrame.Shadow.Sunken)
-        calc_layout.addRow(separator)
-        # --------------------------
+        add_separator()
 
-        # ISO 9613-2 edition selector - see iso9613-2_2024_update_spec.md.
-        # Defaults to 1996 (the long-validated edition - see
-        # test_iso17534_validation.py) so existing saved cases/behavior
-        # don't silently change unless the user opts into 2024.
-        self.iso9613_version_combo = QComboBox()
-        self.iso9613_version_combo.addItem("ISO 9613-2:1996 (classic)", userData="1996")
-        self.iso9613_version_combo.addItem("ISO 9613-2:2024 (updated formulas)", userData="2024")
-        calc_layout.addRow("ISO 9613-2 edition:", self.iso9613_version_combo)
+        # --- Nord2000-only fields ---
+        self.wind_speed_input = QDoubleSpinBox()
+        self.wind_speed_input.setRange(0, 50)
+        self.wind_speed_input.setDecimals(1)
+        self.wind_speed_input.setSuffix(" m/s")
+        calc_layout.addRow("Wind Speed:", self.wind_speed_input)
 
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFrameShadow(QFrame.Shadow.Sunken)
-        calc_layout.addRow(separator)
-        # --------------------------
-
-        contour_levels_button = QPushButton("Contour Levels...")
-        contour_levels_button.clicked.connect(self._open_contour_levels_dialog)
-        calc_layout.addRow(contour_levels_button)
-
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFrameShadow(QFrame.Shadow.Sunken)
-        calc_layout.addRow(separator)
-        # --------------------------
-
-        # Add the calulation button, and center it in the dialog pane.
-        calc_button = QPushButton("Run Calculation")
-        calc_button.clicked.connect(lambda: self._launch_calculation('ISO9613'))
-# --- 2. Create centering layout (QHBoxLayout) ---
-        button_container_layout = QHBoxLayout()
-        
-        # Add stretch on the left to push the button right
-        button_container_layout.addStretch() 
-        
-        # Add the button itself
-        button_container_layout.addWidget(calc_button)
-        
-        # Add stretch on the right to push the button left (forcing center alignment)
-        button_container_layout.addStretch() 
-        
-        # --- 3. Add the centering layout to the main QFormLayout ---
-        # The QFormLayout can accept other layouts using the 'addRow' method, 
-        # but for a single widget like this, it's safer to use the layout itself.
-        calc_layout.addRow(button_container_layout)
-
-        # Launch the tab
-        tab_widget.addTab(calc_tab, "ISO 9613-2")
-
-        self._model_widgets = {
-            'ISO9613': {
-                'grid_spacing': self.grid_spacing_input,
-                'grid_height': self.grid_height_input,
-                'calc_distance': self.calc_distance_input,
-                'feature_size': self.feature_size_input,
-                'temperature': self.temperature_input,
-                'humidity': self.humidity_input,
-                'pressure': self.pressure_input,
-                'c0': self.C0_input,
-                'foliage_enabled': self.foliage_enabled_checkbox,
-                'foliage_threshold': self.foliage_threshold_slider,
-                'iso9613_version': self.iso9613_version_combo,
-            }
-        }
-
-        # --- Nord2000 Tab ---
-        # Mirrors the Calculation tab's shared inputs, replacing the
-        # ISO9613-specific C0/Cmet field with the wind inputs Nord2000
-        # needs (see Nord2000.py / fortran/nord2000_driver/src/main.f90).
-        nord2000_tab = QWidget()
-        nord2000_layout = QFormLayout(nord2000_tab)
-
-        self.nord2000_grid_spacing_input = QLineEdit("100")
-        nord2000_layout.addRow("Grid Spacing (meters):", self.nord2000_grid_spacing_input)
-
-        self.nord2000_grid_height_input = QLineEdit("1.4")
-        nord2000_layout.addRow("Grid Height (meters):", self.nord2000_grid_height_input)
-
-        self.nord2000_calc_distance_input = QDoubleSpinBox()
-        self.nord2000_calc_distance_input.setRange(100, 9000)
-        self.nord2000_calc_distance_input.setValue(5000)
-        self.nord2000_calc_distance_input.setDecimals(0)
-        self.nord2000_calc_distance_input.setSuffix(" m")
-        nord2000_layout.addRow("Max Calc Dist. (meters):", self.nord2000_calc_distance_input)
-
-        self.nord2000_feature_size_input = QLineEdit("7")
-        nord2000_layout.addRow("Smallest Feature (acres):", self.nord2000_feature_size_input)
-
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFrameShadow(QFrame.Shadow.Sunken)
-        nord2000_layout.addRow(separator)
-        # --------------------------
-
-        self.nord2000_temperature_input = QLineEdit("20")
-        nord2000_layout.addRow("Temperature (°C):", self.nord2000_temperature_input)
-
-        self.nord2000_humidity_input = QLineEdit("50")
-        nord2000_layout.addRow("Relative Humidity (%):", self.nord2000_humidity_input)
-
-        self.nord2000_pressure_input = QLineEdit("101.325")
-        nord2000_layout.addRow("Atm Pressure (kPa):", self.nord2000_pressure_input)
-
-        self.nord2000_wind_speed_input = QDoubleSpinBox()
-        self.nord2000_wind_speed_input.setRange(0, 50)
-        self.nord2000_wind_speed_input.setDecimals(1)
-        self.nord2000_wind_speed_input.setSuffix(" m/s")
-        nord2000_layout.addRow("Wind Speed:", self.nord2000_wind_speed_input)
-
-        self.nord2000_wind_direction_input = QDoubleSpinBox()
-        self.nord2000_wind_direction_input.setRange(0, 360)
-        self.nord2000_wind_direction_input.setDecimals(0)
-        self.nord2000_wind_direction_input.setSuffix(" deg")
-        self.nord2000_wind_direction_input.setToolTip(
-            "Meteorological convention: direction the wind is blowing FROM "
-            "(e.g. 270 = wind from the west)."
-        )
-        nord2000_layout.addRow("Wind From Direction:", self.nord2000_wind_direction_input)
-
-        self.nord2000_dtdz_input = QDoubleSpinBox()
-        self.nord2000_dtdz_input.setRange(-1000.0, 1000.0)
-        self.nord2000_dtdz_input.setDecimals(1)
-        self.nord2000_dtdz_input.setSuffix(" °C/1000m")
-        self.nord2000_dtdz_input.setToolTip(
+        self.dtdz_input = QDoubleSpinBox()
+        self.dtdz_input.setRange(-1000.0, 1000.0)
+        self.dtdz_input.setDecimals(1)
+        self.dtdz_input.setSuffix(" °C/1000m")
+        self.dtdz_input.setToolTip(
             "Average temperature gradient near the surface. Positive = "
             "temperature increasing with height (stable/inversion), "
             "negative = decreasing with height (unstable). Standard "
             "atmosphere is about -6.5 °C/1000m. Converted to °C/m "
             "before being passed to the calculation."
         )
-        nord2000_layout.addRow("Thermal Lapse Rate:", self.nord2000_dtdz_input)
+        calc_layout.addRow("Thermal Lapse Rate:", self.dtdz_input)
 
-        self.nord2000_z0_input = QDoubleSpinBox()
-        self.nord2000_z0_input.setRange(0.0, 5.0)
-        self.nord2000_z0_input.setDecimals(3)
-        self.nord2000_z0_input.setValue(0.1)
-        self.nord2000_z0_input.setSuffix(" m")
-        self.nord2000_z0_input.setToolTip("Ground roughness length.")
-        nord2000_layout.addRow("Roughness Length (z0):", self.nord2000_z0_input)
+        self.z0_input = QDoubleSpinBox()
+        self.z0_input.setRange(0.0, 5.0)
+        self.z0_input.setDecimals(3)
+        self.z0_input.setValue(0.1)
+        self.z0_input.setSuffix(" m")
+        self.z0_input.setToolTip("Ground roughness length.")
+        calc_layout.addRow("Roughness Length (z0):", self.z0_input)
 
-        self.nord2000_cv2_input = QDoubleSpinBox()
-        self.nord2000_cv2_input.setRange(0.0, 5.0)
-        self.nord2000_cv2_input.setDecimals(3)
-        self.nord2000_cv2_input.setValue(0.12)
-        self.nord2000_cv2_input.setSuffix(" m^(4/3)/s^2")
-        self.nord2000_cv2_input.setToolTip("Turbulence structure parameter, wind.")
-        nord2000_layout.addRow("Turbulence (Cv2):", self.nord2000_cv2_input)
+        self.cv2_input = QDoubleSpinBox()
+        self.cv2_input.setRange(0.0, 5.0)
+        self.cv2_input.setDecimals(3)
+        self.cv2_input.setValue(0.12)
+        self.cv2_input.setSuffix(" m^(4/3)/s^2")
+        self.cv2_input.setToolTip("Turbulence structure parameter, wind.")
+        calc_layout.addRow("Turbulence (Cv2):", self.cv2_input)
 
-        self.nord2000_ct2_input = QDoubleSpinBox()
-        self.nord2000_ct2_input.setRange(0.0, 5.0)
-        self.nord2000_ct2_input.setDecimals(4)
-        self.nord2000_ct2_input.setValue(0.008)
-        self.nord2000_ct2_input.setSuffix(" K/s^2")
-        self.nord2000_ct2_input.setToolTip("Turbulence structure parameter, temperature.")
-        nord2000_layout.addRow("Turbulence (Ct2):", self.nord2000_ct2_input)
+        self.ct2_input = QDoubleSpinBox()
+        self.ct2_input.setRange(0.0, 5.0)
+        self.ct2_input.setDecimals(4)
+        self.ct2_input.setValue(0.008)
+        self.ct2_input.setSuffix(" K/s^2")
+        self.ct2_input.setToolTip("Turbulence structure parameter, temperature.")
+        calc_layout.addRow("Turbulence (Ct2):", self.ct2_input)
 
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFrameShadow(QFrame.Shadow.Sunken)
-        nord2000_layout.addRow(separator)
-        # --------------------------
+        add_separator()
 
-        nord2000_contour_levels_button = QPushButton("Contour Levels...")
-        nord2000_contour_levels_button.clicked.connect(self._open_contour_levels_dialog)
-        nord2000_layout.addRow(nord2000_contour_levels_button)
+        # Add the calculation button, centered.
+        calc_button = QPushButton("Run Calculation")
+        calc_button.clicked.connect(self._launch_calculation)
+        button_container_layout = QHBoxLayout()
+        button_container_layout.addStretch()
+        button_container_layout.addWidget(calc_button)
+        button_container_layout.addStretch()
+        calc_layout.addRow(button_container_layout)
 
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFrameShadow(QFrame.Shadow.Sunken)
-        nord2000_layout.addRow(separator)
-        # --------------------------
+        # Widget groups gated by the model dropdown - see _on_model_changed.
+        self._iso_only_widgets = [self.C0_input, self.foliage_enabled_checkbox]
+        self._nord2000_only_widgets = [
+            self.wind_speed_input, self.dtdz_input, self.z0_input,
+            self.cv2_input, self.ct2_input,
+        ]
 
-        nord2000_calc_button = QPushButton("Run Calculation")
-        nord2000_calc_button.clicked.connect(lambda: self._launch_calculation('Nord2000'))
-        nord2000_button_container_layout = QHBoxLayout()
-        nord2000_button_container_layout.addStretch()
-        nord2000_button_container_layout.addWidget(nord2000_calc_button)
-        nord2000_button_container_layout.addStretch()
-        nord2000_layout.addRow(nord2000_button_container_layout)
+        self._on_model_changed()
 
-        tab_widget.addTab(nord2000_tab, "Nord2000")
+        return calc_tab
 
-        self._model_widgets['Nord2000'] = {
-            'grid_spacing': self.nord2000_grid_spacing_input,
-            'grid_height': self.nord2000_grid_height_input,
-            'calc_distance': self.nord2000_calc_distance_input,
-            'feature_size': self.nord2000_feature_size_input,
-            'temperature': self.nord2000_temperature_input,
-            'humidity': self.nord2000_humidity_input,
-            'pressure': self.nord2000_pressure_input,
-            'wind_speed': self.nord2000_wind_speed_input,
-            'wind_direction': self.nord2000_wind_direction_input,
-            'dtdz': self.nord2000_dtdz_input,
-            'z0': self.nord2000_z0_input,
-            'cv2': self.nord2000_cv2_input,
-            'ct2': self.nord2000_ct2_input,
-        }
+    def _on_foliage_toggled(self, checked):
+        """Keeps the foliage threshold slider gated by both the checkbox and the current model (ISO-only)."""
+        acoustic_model, _ = self.model_combo.currentData()
+        self.foliage_threshold_slider.setEnabled(checked and acoustic_model == 'ISO9613')
+
+    def _on_model_changed(self):
+        """Enables/disables model-specific fields based on the current model dropdown selection."""
+        acoustic_model, iso_version = self.model_combo.currentData()
+        is_iso = acoustic_model == 'ISO9613'
+        is_nord = acoustic_model == 'Nord2000'
+        is_iso_2024 = is_iso and iso_version == '2024'
+
+        for w in self._iso_only_widgets:
+            w.setEnabled(is_iso)
+        self.foliage_threshold_slider.setEnabled(is_iso and self.foliage_enabled_checkbox.isChecked())
+
+        for w in self._nord2000_only_widgets:
+            w.setEnabled(is_nord)
+
+        self.wind_direction_input.setEnabled(is_nord or is_iso_2024)
+
+    def _build_overlays_tab_widget(self):
+        """Builds the Overlays & Analysis dock's content: FEMA tab (room for more overlay/analysis tabs later)."""
+        tab_widget = QTabWidget()
 
         # --- FEMA Tab ---
         fema_tab = QWidget()
@@ -866,11 +809,17 @@ class SirenAnalysisApp(QMainWindow):
         self.epz_boundary_gdf = None
         self.combined_contour_displayed = False
 
-        # --- GIS Upload Tab ---
-        # Replaces the old Ambient Noise tab - an ambient region turns out
-        # to be just a 'flat' GISLayer (a single polygon with one associated
-        # value and one display color), so it's one of two layer_types this
-        # unified list handles rather than a separate concept.
+        return tab_widget
+
+    def _build_layers_panel(self):
+        """
+        Builds the Layers dock's content: the unified GIS layer list
+        (imported files + stored past-calculation contours). Replaces the
+        old Ambient Noise tab - an ambient region turns out to be just a
+        'flat' GISLayer (a single polygon with one associated value and one
+        display color), so it's one of two layer_types this unified list
+        handles rather than a separate concept.
+        """
         gis_tab = QWidget()
         gis_layout = QVBoxLayout(gis_tab)
 
@@ -911,14 +860,11 @@ class SirenAnalysisApp(QMainWindow):
 
         gis_layout.addStretch()
 
-        tab_widget.addTab(gis_tab, "GIS Upload")
-
         # Persistent GIS Upload layers (imported files + stored past
         # results) - independent of the live per-siren contour display.
         self.gis_layers = []
 
-        # Add the tab widget to the main layout
-        layout.addWidget(tab_widget)
+        return gis_tab
 
     def _setup_status_bar(self):
         self.status_label = QLabel("System Ready")
@@ -1409,8 +1355,9 @@ class SirenAnalysisApp(QMainWindow):
             self.contour_levels_colors = dialog.get_values()
             self.update_status(f"Contour levels updated ({len(self.contour_levels_colors)} levels)")
 
-    def _launch_calculation(self, acoustic_model: str = 'ISO9613'):
-        """Gathers data from the given model's tab and launches the background
+    def _launch_calculation(self):
+        """Gathers data from the consolidated Calculation tab (per the
+        model dropdown's current selection) and launches the background
         calculation process with progress dialog."""
         if not self.siren_objects:
             QMessageBox.warning(self, "Warning", "Please add at least one siren before calculating.")
@@ -1420,17 +1367,17 @@ class SirenAnalysisApp(QMainWindow):
         self._call_js_method('clearContours')
         self.update_status("Clearing old contours...")
 
-        widgets = self._model_widgets[acoustic_model]
+        acoustic_model, iso_version = self.model_combo.currentData()
 
-        # Gather parameters from the GUI inputs on that model's tab
+        # Gather parameters from the shared Calculation tab inputs
         parameters = {
-            "grid_spacing_m": float(widgets['grid_spacing'].text()),
-            "calc_distance_m": float(widgets['calc_distance'].value()),
-            "grid_height_m": float(widgets['grid_height'].text()),
-            "smallest_feature_acres": float(widgets['feature_size'].text()),
-            "temperature_c": float(widgets['temperature'].text()),
-            "relative_humidity_pct": float(widgets['humidity'].text()),
-            "atm_pressure_kpa": float(widgets['pressure'].text()),
+            "grid_spacing_m": float(self.grid_spacing_input.text()),
+            "calc_distance_m": float(self.calc_distance_input.value()),
+            "grid_height_m": float(self.grid_height_input.text()),
+            "smallest_feature_acres": float(self.feature_size_input.text()),
+            "temperature_c": float(self.temperature_input.text()),
+            "relative_humidity_pct": float(self.humidity_input.text()),
+            "atm_pressure_kpa": float(self.pressure_input.text()),
             'contour_mode': self.contour_mode,
             'acoustic_model': acoustic_model,
             'contour_levels': [level for level, _ in self.contour_levels_colors],
@@ -1441,19 +1388,24 @@ class SirenAnalysisApp(QMainWindow):
         }
 
         if acoustic_model == 'ISO9613':
-            parameters['meteorological_factor'] = float(widgets['c0'].text())
-            parameters['iso9613_version'] = widgets['iso9613_version'].currentData()
-            parameters['foliage_enabled'] = widgets['foliage_enabled'].isChecked()
-            parameters['foliage_threshold_pct'] = widgets['foliage_threshold'].value()
+            parameters['meteorological_factor'] = float(self.C0_input.text())
+            parameters['iso9613_version'] = iso_version
+            parameters['foliage_enabled'] = self.foliage_enabled_checkbox.isChecked()
+            parameters['foliage_threshold_pct'] = self.foliage_threshold_slider.value()
+            # wind_from_deg is GUI-ready for ISO9613:2024's Annex C angular
+            # wind distribution, but not yet consumed by ISO9613.py - see
+            # TODO.txt. Recorded anyway so it's captured once implemented.
+            if iso_version == '2024':
+                parameters['wind_from_deg'] = float(self.wind_direction_input.value())
         elif acoustic_model == 'Nord2000':
-            parameters['wind_speed_ms'] = float(widgets['wind_speed'].value())
-            parameters['wind_from_deg'] = float(widgets['wind_direction'].value())
+            parameters['wind_speed_ms'] = float(self.wind_speed_input.value())
+            parameters['wind_from_deg'] = float(self.wind_direction_input.value())
             # GUI is in °C/1000m (human-friendly); Nord2000.py/the Fortran
             # driver expect °C/m.
-            parameters['nord2000_dtdz'] = float(widgets['dtdz'].value()) / 1000.0
-            parameters['nord2000_z0'] = float(widgets['z0'].value())
-            parameters['nord2000_cv2'] = float(widgets['cv2'].value())
-            parameters['nord2000_ct2'] = float(widgets['ct2'].value())
+            parameters['nord2000_dtdz'] = float(self.dtdz_input.value()) / 1000.0
+            parameters['nord2000_z0'] = float(self.z0_input.value())
+            parameters['nord2000_cv2'] = float(self.cv2_input.value())
+            parameters['nord2000_ct2'] = float(self.ct2_input.value())
         # Store parameters as instance variables for later use
         self.calc_params = parameters
         
@@ -1628,10 +1580,11 @@ class SirenAnalysisApp(QMainWindow):
                 json_data = json.dumps(import_data)
                 self._call_js_method("importSirensFromCSV", json_data)
                 
-                # Switch to the calculation tab
-                tab_widget = self.control_widget.findChild(QTabWidget)
-                if tab_widget:
-                    tab_widget.setCurrentIndex(0)  # Index 1 is the Calculation tab
+                # Bring the Calculation dock to the front (it's a plain
+                # widget now, not a tab within a shared QTabWidget - see
+                # the dockable-panels restructuring in _setup_dockable_panels)
+                self.calculation_dock.show()
+                self.calculation_dock.raise_()
                 
                 self.update_status(f"Imported {len(import_data)} sirens from CSV")
                 
@@ -1950,6 +1903,16 @@ class SirenAnalysisApp(QMainWindow):
         contour_mode_group.addAction(self.combined_sum_action)
         contour_types_menu.addAction(self.combined_sum_action)
 
+        settings_menu.addSeparator()
+
+        # Contour Levels action - previously a button duplicated on both
+        # the old ISO9613 and Nord2000 tabs (both called the same
+        # _open_contour_levels_dialog); now one shared menu item.
+        contour_levels_action = QAction("&Contour Levels...", self)
+        contour_levels_action.setStatusTip("Edit the dB levels and colors used for contour generation")
+        contour_levels_action.triggered.connect(self._open_contour_levels_dialog)
+        settings_menu.addAction(contour_levels_action)
+
         # Create Base Map submenu
         base_map_menu = settings_menu.addMenu("&Base Map")
 
@@ -1981,6 +1944,14 @@ class SirenAnalysisApp(QMainWindow):
         ground_impedance_action.setStatusTip("Edit the NLCD land-cover to G/flow-resistivity translation table")
         ground_impedance_action.triggered.connect(self._open_impedance_preset_dialog)
         data_sources_menu.addAction(ground_impedance_action)
+
+        # View Menu - one checkable action per dock (toggleViewAction is a
+        # built-in Qt action that shows/hides that specific dock and stays
+        # in sync with its actual visibility) so none of the four dockable
+        # panels can get lost/closed permanently by accident.
+        view_menu = menubar.addMenu("&View")
+        for dock in (self.scenario_dock, self.calculation_dock, self.overlays_dock, self.layers_dock):
+            view_menu.addAction(dock.toggleViewAction())
 
     def _open_impedance_preset_dialog(self):
         """Opens the ground impedance preset editor (Data Sources menu)."""
@@ -2892,7 +2863,11 @@ class SirenAnalysisApp(QMainWindow):
             }
             sirens_list.append(siren_dict)
         
-        # Gather modeling parameters
+        # Gather modeling parameters - one shared widget set now (see the
+        # consolidated Calculation tab, _build_calculation_tab), so this is
+        # just the model dropdown's current selection plus every field's
+        # current value, regardless of which model is greyed out.
+        acoustic_model, iso_version = self.model_combo.currentData()
         parameters = {
             "grid_spacing_m": float(self.grid_spacing_input.text()),
             "grid_height_m": float(self.grid_height_input.text()),
@@ -2902,27 +2877,17 @@ class SirenAnalysisApp(QMainWindow):
             "relative_humidity_pct": float(self.humidity_input.text()),
             "atm_pressure_kpa": float(self.pressure_input.text()),
             "meteorological_factor": float(self.C0_input.text()),
-            'iso9613_version': self.iso9613_version_combo.currentData(),
+            'acoustic_model': acoustic_model,
+            'iso9613_version': iso_version,
             'foliage_enabled': self.foliage_enabled_checkbox.isChecked(),
             'foliage_threshold_pct': self.foliage_threshold_slider.value(),
+            'wind_speed_ms': float(self.wind_speed_input.value()),
+            'wind_from_deg': float(self.wind_direction_input.value()),
+            'nord2000_dtdz_c_per_1000m': float(self.dtdz_input.value()),
+            'nord2000_z0_m': float(self.z0_input.value()),
+            'nord2000_cv2': float(self.cv2_input.value()),
+            'nord2000_ct2': float(self.ct2_input.value()),
             'contour_mode': self.contour_mode,
-            'acoustic_model': 'ISO9613',
-            # Nord2000 tab - a separate widget set from the ISO9613 fields
-            # above (see self._model_widgets['Nord2000']), saved so a
-            # reopened case doesn't silently lose them.
-            'nord2000_grid_spacing_m': float(self.nord2000_grid_spacing_input.text()),
-            'nord2000_grid_height_m': float(self.nord2000_grid_height_input.text()),
-            'nord2000_calc_distance_m': float(self.nord2000_calc_distance_input.value()),
-            'nord2000_smallest_feature_acres': float(self.nord2000_feature_size_input.text()),
-            'nord2000_temperature_c': float(self.nord2000_temperature_input.text()),
-            'nord2000_relative_humidity_pct': float(self.nord2000_humidity_input.text()),
-            'nord2000_atm_pressure_kpa': float(self.nord2000_pressure_input.text()),
-            'nord2000_wind_speed_ms': float(self.nord2000_wind_speed_input.value()),
-            'nord2000_wind_from_deg': float(self.nord2000_wind_direction_input.value()),
-            'nord2000_dtdz_c_per_1000m': float(self.nord2000_dtdz_input.value()),
-            'nord2000_z0_m': float(self.nord2000_z0_input.value()),
-            'nord2000_cv2': float(self.nord2000_cv2_input.value()),
-            'nord2000_ct2': float(self.nord2000_ct2_input.value()),
             'active_impedance_preset': self.active_impedance_preset,
         }
         
@@ -2992,7 +2957,12 @@ class SirenAnalysisApp(QMainWindow):
         self._clear_all_sirens()
         self._clear_contours()
         
-        # Load parameters into GUI
+        # Load parameters into GUI - one shared widget set now (see the
+        # consolidated Calculation tab). Reads only the new flat key names;
+        # older case files saved a separate nord2000_-prefixed set for
+        # shared fields (grid spacing, temperature, etc.) - those specific
+        # values fall back to defaults on load rather than being merged in,
+        # matching this project's no-back-compat-shim approach elsewhere.
         parameters = case_data.get("parameters", {})
         self.grid_spacing_input.setText(str(parameters.get("grid_spacing_m", "100")))
         self.grid_height_input.setText(str(parameters.get("grid_height_m", "1.4")))
@@ -3002,26 +2972,28 @@ class SirenAnalysisApp(QMainWindow):
         self.humidity_input.setText(str(parameters.get("relative_humidity_pct", "50")))
         self.pressure_input.setText(str(parameters.get("atm_pressure_kpa", "101.325")))
         self.C0_input.setText(str(parameters.get("meteorological_factor", "3")))
-        version_idx = self.iso9613_version_combo.findData(parameters.get("iso9613_version", "1996"))
-        self.iso9613_version_combo.setCurrentIndex(version_idx if version_idx >= 0 else 0)
         self.foliage_enabled_checkbox.setChecked(bool(parameters.get("foliage_enabled", False)))
         self.foliage_threshold_slider.setValue(int(parameters.get("foliage_threshold_pct", 70)))
-
-        # Nord2000 tab (separate widget set - see _save_case)
-        self.nord2000_grid_spacing_input.setText(str(parameters.get("nord2000_grid_spacing_m", "100")))
-        self.nord2000_grid_height_input.setText(str(parameters.get("nord2000_grid_height_m", "1.4")))
-        self.nord2000_calc_distance_input.setValue(float(parameters.get("nord2000_calc_distance_m", 5000)))
-        self.nord2000_feature_size_input.setText(str(parameters.get("nord2000_smallest_feature_acres", "7")))
-        self.nord2000_temperature_input.setText(str(parameters.get("nord2000_temperature_c", "20")))
-        self.nord2000_humidity_input.setText(str(parameters.get("nord2000_relative_humidity_pct", "50")))
-        self.nord2000_pressure_input.setText(str(parameters.get("nord2000_atm_pressure_kpa", "101.325")))
-        self.nord2000_wind_speed_input.setValue(float(parameters.get("nord2000_wind_speed_ms", 0.0)))
-        self.nord2000_wind_direction_input.setValue(float(parameters.get("nord2000_wind_from_deg", 0.0)))
-        self.nord2000_dtdz_input.setValue(float(parameters.get("nord2000_dtdz_c_per_1000m", 0.0)))
-        self.nord2000_z0_input.setValue(float(parameters.get("nord2000_z0_m", 0.1)))
-        self.nord2000_cv2_input.setValue(float(parameters.get("nord2000_cv2", 0.12)))
-        self.nord2000_ct2_input.setValue(float(parameters.get("nord2000_ct2", 0.008)))
+        self.wind_speed_input.setValue(float(parameters.get("wind_speed_ms", 0.0)))
+        self.wind_direction_input.setValue(float(parameters.get("wind_from_deg", 0.0)))
+        self.dtdz_input.setValue(float(parameters.get("nord2000_dtdz_c_per_1000m", 0.0)))
+        self.z0_input.setValue(float(parameters.get("nord2000_z0_m", 0.1)))
+        self.cv2_input.setValue(float(parameters.get("nord2000_cv2", 0.12)))
+        self.ct2_input.setValue(float(parameters.get("nord2000_ct2", 0.008)))
         self.active_impedance_preset = parameters.get("active_impedance_preset", "recommended")
+
+        # Restore the model dropdown selection. Not using findData() here -
+        # QComboBox.findData() doesn't reliably match tuple userData by
+        # value (confirmed via testing), so compare manually instead.
+        acoustic_model = parameters.get("acoustic_model", "ISO9613")
+        iso_version = parameters.get("iso9613_version", "1996")
+        target = (acoustic_model, iso_version if acoustic_model == 'ISO9613' else None)
+        model_idx = 0
+        for i in range(self.model_combo.count()):
+            if self.model_combo.itemData(i) == target:
+                model_idx = i
+                break
+        self.model_combo.setCurrentIndex(model_idx)
 
         # Restore contour mode
         contour_mode = parameters.get("contour_mode", "individual")
@@ -3065,24 +3037,15 @@ class SirenAnalysisApp(QMainWindow):
         self.humidity_input.setText("50")
         self.pressure_input.setText("101.325")
         self.C0_input.setText("3")
-        self.iso9613_version_combo.setCurrentIndex(0)
+        self.model_combo.setCurrentIndex(0)
         self.foliage_enabled_checkbox.setChecked(False)
         self.foliage_threshold_slider.setValue(70)
-
-        # Nord2000 tab (separate widget set - see _save_case)
-        self.nord2000_grid_spacing_input.setText("100")
-        self.nord2000_grid_height_input.setText("1.4")
-        self.nord2000_calc_distance_input.setValue(5000)
-        self.nord2000_feature_size_input.setText("7")
-        self.nord2000_temperature_input.setText("20")
-        self.nord2000_humidity_input.setText("50")
-        self.nord2000_pressure_input.setText("101.325")
-        self.nord2000_wind_speed_input.setValue(0.0)
-        self.nord2000_wind_direction_input.setValue(0.0)
-        self.nord2000_dtdz_input.setValue(0.0)
-        self.nord2000_z0_input.setValue(0.1)
-        self.nord2000_cv2_input.setValue(0.12)
-        self.nord2000_ct2_input.setValue(0.008)
+        self.wind_speed_input.setValue(0.0)
+        self.wind_direction_input.setValue(0.0)
+        self.dtdz_input.setValue(0.0)
+        self.z0_input.setValue(0.1)
+        self.cv2_input.setValue(0.12)
+        self.ct2_input.setValue(0.008)
         self.active_impedance_preset = 'recommended'
 
     def _send_siren_types_to_js(self, ok):
