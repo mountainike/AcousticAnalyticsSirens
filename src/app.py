@@ -2064,17 +2064,10 @@ class SirenAnalysisApp(QMainWindow):
         for dock in (self.scenario_dock, self.calculation_dock, self.overlays_dock, self.layers_dock):
             view_menu.addAction(dock.toggleViewAction())
 
-        # "Float" actions - a reliable, drag-free alternative to dragging a
-        # tab out of the tabified group to pop it into its own window.
-        # Dragging *should* work (no setFeatures() restriction anywhere
-        # removes DockWidgetFloatable), but the map (self.web_view, a
-        # QWebEngineView) is the central widget occupying most of the
-        # window - QWebEngineView renders through Chromium's own native
-        # surface rather than Qt's normal paint pipeline, and can steal
-        # mouse-move events out from under Qt's drag-to-float tracking if
-        # the drag path crosses it, aborting the float and snapping the
-        # tab back. This sidesteps that entirely - no mouse tracking
-        # involved, just dock.setFloating(True) directly.
+        # "Float" actions - a one-click alternative to dragging a tab out
+        # of the tabified group to pop it into its own window (dragging
+        # works fine too, as long as you grab the tab itself rather than
+        # the panel content below it).
         view_menu.addSeparator()
         for dock in (self.scenario_dock, self.calculation_dock, self.overlays_dock, self.layers_dock):
             float_action = QAction(f"Open \"{dock.windowTitle()}\" in Its Own Window", self)
@@ -2083,7 +2076,7 @@ class SirenAnalysisApp(QMainWindow):
             view_menu.addAction(float_action)
 
     def _float_dock(self, dock):
-        """Pops a dock out of its tab group into its own floating window - see the View menu setup comment above for why this exists instead of relying on dragging a tab out."""
+        """Pops a dock out of its tab group into its own floating window - a one-click alternative to dragging its tab out."""
         dock.setFloating(True)
         dock.show()
         dock.raise_()
