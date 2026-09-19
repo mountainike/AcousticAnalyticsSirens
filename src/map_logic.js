@@ -1,17 +1,64 @@
 /**
- * Wraps a PinElement with a persistent text label above it, for use as an
- * AdvancedMarkerElement's `content`. The label goes ABOVE the pin (not
- * below) deliberately: AdvancedMarkerElement anchors content at the bottom
- * of whatever element it's given, and the pin's own bottom tip needs to
- * stay at that anchor point so the marker still points at the true
- * coordinate - putting the label below would shift the anchor down to the
- * label instead.
- * @param {HTMLElement} pinContentElement - a PinElement's .element (or any content)
+ * Builds a CSS "teardrop" pin shape (a rounded square rotated -45deg, with
+ * a small circular glyph dot) - MapLibre has no built-in PinElement
+ * equivalent, so this replaces google.maps.marker.PinElement.
+ * @param {string} backgroundColor
+ * @param {string} borderColor
+ * @param {number} scale
+ * @returns {HTMLElement}
+ */
+function createPinElement(backgroundColor, borderColor, scale = 1.0) {
+    const size = 24 * scale;
+    const pin = document.createElement('div');
+    pin.style.width = `${size}px`;
+    pin.style.height = `${size}px`;
+    pin.style.borderRadius = '50% 50% 50% 0';
+    pin.style.background = backgroundColor;
+    pin.style.border = `2px solid ${borderColor}`;
+    pin.style.boxSizing = 'border-box';
+    pin.style.transform = 'rotate(-45deg)';
+    pin.style.position = 'relative';
+
+    // White glyph dot, counter-rotated so it stays a circle, not an ellipse
+    const glyph = document.createElement('div');
+    glyph.style.position = 'absolute';
+    glyph.style.top = '50%';
+    glyph.style.left = '50%';
+    glyph.style.width = `${size * 0.35}px`;
+    glyph.style.height = `${size * 0.35}px`;
+    glyph.style.background = '#FFFFFF';
+    glyph.style.borderRadius = '50%';
+    glyph.style.transform = 'translate(-50%, -50%) rotate(45deg)';
+    pin.appendChild(glyph);
+
+    return pin;
+}
+
+/**
+ * Wraps a pin element with a persistent text label above it, for use as a
+ * maplibregl.Marker's element. The label goes ABOVE the pin (not below)
+ * deliberately: the Marker is created with `anchor: 'bottom'`, so the
+ * pin's own bottom tip needs to stay at the container's bottom edge for
+ * the marker to still point at the true coordinate - putting the label
+ * below would shift the visual tip away from that anchor.
+ *
+ * If `existingContainer` is given, rebuilds into that element in place
+ * instead of creating a new one - MapLibre's Marker element is fixed at
+ * construction time (unlike AdvancedMarkerElement's `.content`, which
+ * could be freely reassigned), so restyling an active/renamed marker
+ * means mutating its existing element's children, not swapping the
+ * element out. Since the element itself never changes, listeners
+ * attached to it (attachMarkerListeners) never need reattaching either.
+ * @param {HTMLElement} pinElement
  * @param {string} labelText
+ * @param {HTMLElement} [existingContainer] - rebuild into this element instead of creating a new one
  * @returns {HTMLElement} A container combining the label and pin content
  */
-function createLabeledMarkerContent(pinContentElement, labelText) {
-    const container = document.createElement('div');
+function createLabeledMarkerContent(pinElement, labelText, existingContainer = null) {
+    const container = existingContainer || document.createElement('div');
+    while (container.firstChild) {
+        container.removeChild(container.firstChild);
+    }
     container.style.display = 'flex';
     container.style.flexDirection = 'column';
     container.style.alignItems = 'center';
@@ -24,57 +71,68 @@ function createLabeledMarkerContent(pinContentElement, labelText) {
         'box-shadow: 0 1px 3px rgba(0,0,0,0.4); margin-bottom: 2px; ' +
         'font-family: Roboto, Arial, sans-serif; color: #222; pointer-events: none;';
 
-    container.appendChild(label);            // label on top
-    container.appendChild(pinContentElement); // pin below - its tip stays the anchor point
+    container.appendChild(label);       // label on top
+    container.appendChild(pinElement);  // pin below - its tip stays the anchor point
 
     return container;
 }
 
 /**
- * Creates a custom marker element with proper styling for active/inactive
- * states, labeled with the siren's name above the pin.
+ * Creates (or, given existingContainer, restyles in place) a custom marker
+ * element with proper styling for active/inactive states, labeled with the
+ * siren's name above the pin.
  * @param {boolean} isActive - Whether this marker should be styled as active
  * @param {string} name - Siren name to show as a label above the pin
+ * @param {HTMLElement} [existingContainer] - rebuild into this element instead of creating a new one
  * @returns {HTMLElement} The marker content element
  */
-function createMarkerContent(isActive = false, name = '') {
-    // Create a PinElement with styling based on active state
-    const pinElement = new google.maps.marker.PinElement({
-        background: isActive ? '#4A90E2' : '#FF0000',      // Blue when active, red when inactive
-        borderColor: isActive ? '#2E5C8A' : '#CC0000',     // Darker border
-        glyphColor: '#FFFFFF',                              // White icon inside
-        scale: isActive ? 1.3 : 1.0                       // Larger when active
-    });
+function createMarkerContent(isActive = false, name = '', existingContainer = null) {
+    const pinElement = createPinElement(
+        isActive ? '#4A90E2' : '#FF0000',   // Blue when active, red when inactive
+        isActive ? '#2E5C8A' : '#CC0000',   // Darker border
+        isActive ? 1.3 : 1.0                // Larger when active
+    );
 
     // Add glow effect for active markers
     if (isActive) {
-        pinElement.element.style.filter = 'drop-shadow(0 0 12px rgba(74, 144, 226, 0.8))';
+        pinElement.style.filter = 'drop-shadow(0 0 12px rgba(74, 144, 226, 0.8))';
     }
 
-    // Add pointer cursor on hover
-    pinElement.element.style.cursor = 'pointer';
+    pinElement.style.cursor = 'pointer';
 
-    return createLabeledMarkerContent(pinElement.element, name);
-}// Note: API_KEY is now extracted from the Python backend for security and injected into the HTML.
-// The constant definition below is for reference in the JS code only.
+    return createLabeledMarkerContent(pinElement, name, existingContainer);
+}
 
 let map;
-let sirenMarkers = []; // Stores Google Maps marker objects
-let analysisPointMarkers = []; // Stores Google Maps marker objects for user analysis points
+let mapStyleLoaded = false; // Set true on the map's 'load' event - addSource/addLayer calls must wait for this
+let sirenMarkers = []; // Stores maplibregl.Marker objects
+let analysisPointMarkers = []; // Stores maplibregl.Marker objects for user analysis points
 let pyqtBridge = null; // Python communication bridge object (QWebChannel)
-let activeMarkerId = null; // ID of the marker currently being moved or edited
 let activeSirenId = null; // ID of the currently selected/active siren
+let activeAnalysisPointId = null; // ID of the currently selected/active analysis point
+let pendingMoveMarker = null; // The marker (siren or analysis point) currently in "Move" mode awaiting a drag, or null - see beginPendingMove/cancelPendingMove
 let epzBoundaryLayer = null; // Stores the EPZ boundary data layer
 window.gisLayers = {}; // GIS Upload tab's persistent layers: id -> {type:'flat', polygon, infoWindow} or {type:'contour', dataLayers}. Independent of contourLayers/clearContours() below.
 
 // Constants used for siren categorization in the properties dialog
 let SIREN_TYPES = ['Type A', 'Type B', 'Type C', 'Type D']; // Default fallback
-const API_KEY = 'AIzaSyB-Op9mKMqUWwcYrPDNWXkSAB0sBFi94FI';
+
+// MapTiler free-tier key, injected by app.py's _load_html_content_from_file_system()
+// (config.MAPTILER_API_KEY is the source of truth - see config.py).
+const MAPTILER_API_KEY = '<<<MAPTILER_KEY_PLACEHOLDER>>>';
+
+const MAPTILER_STYLES = {
+    'roadmap': `https://api.maptiler.com/maps/streets-v2/style.json?key=${MAPTILER_API_KEY}`,
+    'satellite': `https://api.maptiler.com/maps/satellite/style.json?key=${MAPTILER_API_KEY}`,
+    'terrain': `https://api.maptiler.com/maps/outdoor-v2/style.json?key=${MAPTILER_API_KEY}`
+};
 
 // --- 1. INITIALIZATION & COMMUNICATION SETUP ---
 
 /**
- * The primary function called by the Google Maps API script after it loads.
+ * Initializes the map. Called once, directly, at the end of this script
+ * (MapLibre has no script-load callback query param the way Google Maps'
+ * script tag did).
  */
 function initMap() {
     console.log("Map initialization started.");
@@ -82,41 +140,60 @@ function initMap() {
     // Asheville, NC coordinates (the default center)
     const center = { lat: 35.595, lng: -82.551 };
 
-    // The map object is created with mapId required for AdvancedMarkerElement
-    map = new google.maps.Map(document.getElementById("map"), {
-        zoom: 12,
-        center: center,
-        gestureHandling: "greedy",
-        disableDefaultUI: true,
-        mapId: "SIREN_ANALYSIS_MAP" // Required for AdvancedMarkerElement
+    map = new maplibregl.Map({
+        container: 'map',
+        style: MAPTILER_STYLES['roadmap'],
+        center: [center.lng, center.lat],  // MapLibre uses [lng, lat] order, not {lat, lng}
+        zoom: 12
+    });
+
+    map.on('load', () => {
+        mapStyleLoaded = true;
+        console.log("Map style loaded.");
     });
 
     // Add mousemove listener to update coordinates display
-    map.addListener('mousemove', (event) => {
-        const lat = event.latLng.lat().toFixed(6);
-        const lng = event.latLng.lng().toFixed(6);
+    map.on('mousemove', (e) => {
+        const lat = e.lngLat.lat.toFixed(6);
+        const lng = e.lngLat.lng.toFixed(6);
         document.getElementById('coordinates-display').textContent = `Lat: ${lat}, Lng: ${lng}`;
     });
-    
+
+    // A click on the map background (not a marker - marker 'click'
+    // listeners stopPropagation() so this never fires for those) abandons
+    // any pending "Move Siren"/"Move Analysis Point" that wasn't followed
+    // through with an actual drag.
+    map.on('click', () => cancelPendingMove());
+
     // Setup communication channel after map is initialized
     setupWebChannel();
 
     // Setup initial event listener for placing a new siren
-    map.addListener('rightclick', handleMapRightClick);
+    map.on('contextmenu', handleMapRightClick);
 
     setupLocationSearch();
 }
 
 /**
- * Switches the map's base layer.
+ * Switches the map's base layer/style.
  * @param {string} typeId - One of 'roadmap', 'satellite', or 'terrain'
+ *
+ * NOTE: unlike Google Maps' setMapTypeId() (which only swaps tile imagery),
+ * MapLibre's setStyle() replaces the ENTIRE style - this wipes any
+ * GeoJSON sources/layers added for contours/FEMA/EPZ/GIS layers (markers
+ * are unaffected, since they're plain DOM overlays, not part of the
+ * style). Re-adding those after a style switch is not yet handled here -
+ * tracked for the contour-rendering sub-phase.
  */
 function setBaseMapType(typeId) {
     if (!map) {
         console.error("Map not initialized");
         return;
     }
-    map.setMapTypeId(typeId);
+    const styleUrl = MAPTILER_STYLES[typeId] || MAPTILER_STYLES['roadmap'];
+    mapStyleLoaded = false;
+    map.setStyle(styleUrl);
+    map.once('styledata', () => { mapStyleLoaded = true; });
     console.log("Base map switched to:", typeId);
 }
 
@@ -242,20 +319,20 @@ function setupWebChannel() {
 /**
  * Handles a right-click anywhere on the map to show the context menu.
  */
-function handleMapRightClick(event, markerId = null) {
+function handleMapRightClick(e) {
     if (!pyqtBridge) {
         console.error("Communication bridge not ready.");
         return;
     }
     console.log("DEBUG JS: Map Right Click. Generating Menu.");
 
-    const lat = event.latLng.lat();
-    const lng = event.latLng.lng();
-    
-    // --- NEW: Capture viewport coordinates ---
-    const clientX = event.domEvent.clientX;
-    const clientY = event.domEvent.clientY;
-    
+    const lat = e.lngLat.lat;
+    const lng = e.lngLat.lng;
+
+    // Viewport coordinates - e.originalEvent is the underlying native MouseEvent
+    const clientX = e.originalEvent.clientX;
+    const clientY = e.originalEvent.clientY;
+
     // Define menu options
     const menuItems = [
         { text: "Add New Siren", action: "addSiren" },
@@ -268,14 +345,13 @@ function handleMapRightClick(event, markerId = null) {
 
 /**
  * Attaches event listeners to a marker for right-click context menu and dragging.
- * For AdvancedMarkerElement, we need to attach to the content element.
  */
 function attachMarkerListeners(marker) {
     // Get the marker's DOM element (the custom content we created)
-    const markerElement = marker.content;
-    
+    const markerElement = marker.getElement();
+
     console.log(`attachMarkerListeners called for marker ${marker.id}, content exists: ${!!markerElement}`);
-    
+
     if (markerElement) {
         // Left-click to select/activate the siren
         markerElement.addEventListener('click', function(e) {
@@ -284,46 +360,50 @@ function attachMarkerListeners(marker) {
             e.preventDefault(); // Prevent default behavior
             setActiveSiren(marker.id);
         });
-        
+
         // Attach context menu event to the DOM element
         markerElement.addEventListener('contextmenu', function(e) {
             console.log(`>>> CONTEXTMENU EVENT FIRED for marker ${marker.id}`);
             e.preventDefault(); // Prevent browser's default context menu
             e.stopPropagation(); // Prevent event from bubbling to map
             e.stopImmediatePropagation(); // Stop all propagation immediately
-            
+
             handleMarkerRightClick.call(marker, e);
             return false; // Extra safety to prevent propagation
         });
-        
-        // Prevent all mouse events from affecting the map
-        markerElement.addEventListener('mousedown', function(e) {
-            console.log(`>>> MOUSEDOWN on marker ${marker.id}, button: ${e.button}`);
-            e.stopPropagation();
-        });
-        
-        markerElement.addEventListener('mouseup', function(e) {
-            console.log(`>>> MOUSEUP on marker ${marker.id}, button: ${e.button}`);
-            e.stopPropagation();
-        });
-        
+
+        // NOTE: the old Google Maps version had mousedown/mouseup listeners
+        // here that called stopPropagation() to keep clicks from falling
+        // through to the map underneath. Removed for MapLibre: confirmed
+        // via live testing that with those listeners in place,
+        // setDraggable(true) took effect (no errors, status text fires)
+        // but no drag ever actually started - MapLibre's Marker almost
+        // certainly relies on the mousedown bubbling up to the map
+        // container to recognize a marker drag in the first place, and
+        // stopPropagation() here was silently preventing that. MapLibre's
+        // own draggable handling is documented to isolate marker drags
+        // from map panning on its own, without needing this extra
+        // stopPropagation() at all.
+
         console.log(`Attached listeners to marker: ${marker.id}`);
     } else {
         console.error(`Marker element not found for marker: ${marker.id}`);
     }
-    
-    // Listener for drag start/end events
-    marker.addListener('dragstart', handleDragStart);
-    marker.addListener('dragend', handleDragEnd);
+
+    // Listener for drag start/end events. MapLibre's marker.on() doesn't
+    // pass a positioned event or bind `this` the way Google's addListener
+    // did - explicit closures over `marker` replace both.
+    marker.on('dragstart', () => handleDragStart(marker));
+    marker.on('dragend', () => handleDragEnd(marker));
 }
 
 /**
  * Handles a right-click (contextmenu) on an existing marker to show the context menu.
  */
 function handleMarkerRightClick(domEvent) {
-    // 'this' refers to the marker
+    // 'this' refers to the marker (see the .call(marker, e) in attachMarkerListeners)
     const marker = this;
-    const sirenId = marker.id; // Changed from marker.get('id')
+    const sirenId = marker.id;
 
     console.log(`Right-click detected on marker: ${sirenId}`);
 
@@ -337,12 +417,12 @@ function handleMarkerRightClick(domEvent) {
         { text: "Remove Siren", action: "removeSiren" },
         { text: "Siren Properties", action: "editSirenProperties" }
     ];
-    
-    // Send the coordinates to Python
+
+    const { lat, lng } = marker.getLngLat();
     pyqtBridge.showContextMenu(
         JSON.stringify(menuItems),
-        marker.position.lat,
-        marker.position.lng,
+        lat,
+        lng,
         sirenId,
         clientX,
         clientY
@@ -355,11 +435,18 @@ function handleMarkerRightClick(domEvent) {
  * machine (analysis points don't have a persistent side-panel editor).
  */
 function attachAnalysisPointMarkerListeners(marker) {
-    const markerElement = marker.content;
+    const markerElement = marker.getElement();
     if (!markerElement) {
         console.error(`Analysis point marker element not found for: ${marker.id}`);
         return;
     }
+
+    // Left-click to select/activate the analysis point (visual styling only)
+    markerElement.addEventListener('click', function(e) {
+        e.stopPropagation();
+        e.preventDefault();
+        setActiveAnalysisPoint(marker.id);
+    });
 
     markerElement.addEventListener('contextmenu', function(e) {
         e.preventDefault();
@@ -369,16 +456,22 @@ function attachAnalysisPointMarkerListeners(marker) {
         return false;
     });
 
-    markerElement.addEventListener('mousedown', function(e) { e.stopPropagation(); });
-    markerElement.addEventListener('mouseup', function(e) { e.stopPropagation(); });
+    // mousedown/mouseup stopPropagation() listeners removed - see the same
+    // note in attachMarkerListeners above (they blocked MapLibre's own
+    // drag recognition, which relies on the mousedown reaching the map).
 
-    marker.addListener('dragstart', () => pyqtBridge.statusUpdated("Moving analysis point..."));
-    marker.addListener('dragend', function(event) {
-        const newLat = event.latLng.lat();
-        const newLng = event.latLng.lng();
+    marker.on('dragstart', () => {
+        if (pendingMoveMarker === marker) {
+            pendingMoveMarker = null;
+        }
+        pyqtBridge.statusUpdated("Moving analysis point...");
+    });
+    marker.on('dragend', () => {
+        const { lat: newLat, lng: newLng } = marker.getLngLat();
         marker.pointData.lat = newLat;
         marker.pointData.lng = newLng;
-        marker.gmpDraggable = false;
+        marker.setDraggable(false);
+        marker.getElement().style.opacity = '';
         syncAnalysisPointListWithPython();
     });
 }
@@ -399,10 +492,11 @@ function handleAnalysisPointMarkerRightClick(domEvent) {
         { text: "Analysis Point Properties", action: "editAnalysisPointProperties" }
     ];
 
+    const { lat, lng } = marker.getLngLat();
     pyqtBridge.showContextMenu(
         JSON.stringify(menuItems),
-        marker.position.lat,
-        marker.position.lng,
+        lat,
+        lng,
         pointId,
         clientX,
         clientY
@@ -410,28 +504,80 @@ function handleAnalysisPointMarkerRightClick(domEvent) {
 }
 
 // --- DRAG HANDLERS ---
-function handleDragStart() {
+function handleDragStart(marker) {
+    // The drag actually started, so it's no longer just "pending" - stop
+    // tracking it as such (dragend will turn draggable back off itself).
+    if (pendingMoveMarker === marker) {
+        pendingMoveMarker = null;
+    }
     // Update status in the Python bar
     pyqtBridge.statusUpdated("Moving siren...");
 }
 
-function handleDragEnd(event) {
-    const marker = this;
-    const newLat = event.latLng.lat();
-    const newLng = event.latLng.lng();
-    
+function handleDragEnd(marker) {
+    const { lat: newLat, lng: newLng } = marker.getLngLat();
+
     // 1. Update the siren data object
     marker.sirenData.lat = newLat;
     marker.sirenData.lng = newLng;
-    
-    // 2. Turn off dragging after drop
-    marker.gmpDraggable = false;
-    
+
+    // 2. Turn off dragging after drop and restore full opacity
+    marker.setDraggable(false);
+    marker.getElement().style.opacity = '';
+
     // 3. Notify Python of the move completion
     pyqtBridge.sirenMoveCompleted(newLat, newLng);
 
     // 4. Sync the new position for the editor/list on the Python side
-    syncSirenListWithPython(); 
+    syncSirenListWithPython();
+}
+
+// --- PENDING MOVE MANAGEMENT ---
+// "Move Siren"/"Move Analysis Point" arms a marker as draggable, but that
+// shouldn't stay armed forever - if the user's next click lands somewhere
+// else (the map background, or a different marker) instead of actually
+// dragging it, the pending move is abandoned.
+
+// How transparent an armed-for-"Move" marker looks, from the moment it's
+// armed through the actual drag - the only visual cue that it's currently
+// movable, since MapLibre's own drag cursor feedback is easy to miss.
+const PENDING_MOVE_OPACITY = '0.4';
+
+/**
+ * Arms a marker as draggable and pending a move. Cancels any other
+ * marker's pending move first (only one at a time).
+ * @param {maplibregl.Marker} marker
+ */
+function beginPendingMove(marker) {
+    cancelPendingMove();
+    marker.setDraggable(true);
+    marker.getElement().style.opacity = PENDING_MOVE_OPACITY;
+    pendingMoveMarker = marker;
+}
+
+/**
+ * Abandons the current pending move, if any, turning draggable back off
+ * and restoring full opacity.
+ */
+function cancelPendingMove() {
+    if (pendingMoveMarker) {
+        pendingMoveMarker.setDraggable(false);
+        pendingMoveMarker.getElement().style.opacity = '';
+        pendingMoveMarker = null;
+    }
+}
+
+/**
+ * Cancels the pending move unless it's for this exact marker - used
+ * wherever a click could mean either "confirming interest in the pending
+ * marker" (don't cancel) or "the user's attention moved elsewhere"
+ * (cancel).
+ * @param {maplibregl.Marker} marker
+ */
+function cancelPendingMoveUnless(marker) {
+    if (pendingMoveMarker && pendingMoveMarker !== marker) {
+        cancelPendingMove();
+    }
 }
 
 // --- ACTIVE SIREN MANAGEMENT ---
@@ -445,42 +591,45 @@ function setActiveSiren(sirenId) {
         console.warn(`Marker with ID ${sirenId} not found`);
         return;
     }
-    
-    console.log(`Setting active siren: ${sirenId}, current position:`, marker.position);
-    
+
+    cancelPendingMoveUnless(marker);
+
+    console.log(`Setting active siren: ${sirenId}, current position:`, marker.getLngLat());
+
     // Store the original position to prevent any accidental changes
     const originalLat = marker.sirenData.lat;
     const originalLng = marker.sirenData.lng;
-    
-    // Clear previous active marker styling by replacing its content
+
+    // Clear previous active marker styling by restyling its element in
+    // place - MapLibre's Marker element is fixed at construction time
+    // (unlike AdvancedMarkerElement, there's no supported way to swap it),
+    // so createMarkerContent() rebuilds into the existing element instead
+    // of returning a new one. No listener reattachment needed either,
+    // since the element itself never changes.
     if (activeSirenId && activeSirenId !== sirenId) {
         const prevMarker = sirenMarkers.find(m => m.id === activeSirenId);
         if (prevMarker) {
-            // Replace with inactive pin (red, no glow)
-            prevMarker.content = createMarkerContent(false, prevMarker.sirenData.name);
-            // Reattach listeners to the new content
-            attachMarkerListeners(prevMarker);
+            createMarkerContent(false, prevMarker.sirenData.name, prevMarker.getElement());
         }
     }
 
     // Set new active marker
     activeSirenId = sirenId;
 
-    // Replace with active pin (blue with glow)
-    marker.content = createMarkerContent(true, marker.sirenData.name);
-    // Reattach listeners to the new content
-    attachMarkerListeners(marker);
-    
+    // Restyle to active pin (blue with glow) in place
+    createMarkerContent(true, marker.sirenData.name, marker.getElement());
+
     // Ensure position hasn't changed
-    if (marker.position.lat !== originalLat || marker.position.lng !== originalLng) {
+    const currentPos = marker.getLngLat();
+    if (currentPos.lat !== originalLat || currentPos.lng !== originalLng) {
         console.warn('Position changed unexpectedly, restoring original position');
-        marker.position = { lat: originalLat, lng: originalLng };
+        marker.setLngLat({ lng: originalLng, lat: originalLat });
     }
-    
+
     // Send the siren data to Python to update the editor
     pyqtBridge.sirenPropertiesReceived(JSON.stringify(marker.sirenData));
-    
-    console.log(`Active siren set to: ${sirenId} (${marker.sirenData.name}), position verified:`, marker.position);
+
+    console.log(`Active siren set to: ${sirenId} (${marker.sirenData.name}), position verified:`, marker.getLngLat());
 }
 
 // --- 3. CORE MAP ACTIONS (Called by handleContextMenuAction in Python) ---
@@ -509,7 +658,7 @@ function handleContextMenuAction(action, lat, lng, markerId) {
             // Find the marker by ID and make it temporarily draggable
             const marker = sirenMarkers.find(m => m.id === markerId); // Changed from m.get('id')
             if (marker) {
-                marker.gmpDraggable = true;
+                beginPendingMove(marker);
                 pyqtBridge.statusUpdated(`Siren ${marker.sirenData.name} is now draggable. Drag and release.`);
             }
             break;
@@ -534,7 +683,7 @@ function handleContextMenuAction(action, lat, lng, markerId) {
         case 'moveAnalysisPoint':
             const apMarker = analysisPointMarkers.find(m => m.id === markerId);
             if (apMarker) {
-                apMarker.gmpDraggable = true;
+                beginPendingMove(apMarker);
                 pyqtBridge.statusUpdated(`Analysis point "${apMarker.pointData.name}" is now draggable. Drag and release.`);
             }
             break;
@@ -553,7 +702,7 @@ function handleContextMenuAction(action, lat, lng, markerId) {
 
 // --- MARKER MANAGEMENT ---
 /**
- * Creates and places a new siren marker on the map using AdvancedMarkerElement.
+ * Creates and places a new siren marker on the map.
  * This is called when the Python context menu action 'addSiren' is selected.
  * @param {number} lat - Latitude
  * @param {number} lng - Longitude
@@ -576,23 +725,24 @@ function addSiren(lat, lng, name = null, height = null, sirenType = null) {
     };
 
     // 2. Create custom marker content
-    const markerContent = createMarkerContent(false, sirenData.name);
+    const element = createMarkerContent(false, sirenData.name);
+    element.title = String(sirenData.name); // native HTML hover tooltip, accepts numbers as siren names too
 
-    // 3. Create the AdvancedMarkerElement - NOT draggable by default
-    const newMarker = new google.maps.marker.AdvancedMarkerElement({
-        position: { lat: lat, lng: lng },
-        map: map,
-        title: String(sirenData.name), // This allows us to accept numbers as siren names
-        content: markerContent,
-        gmpDraggable: false // Start as NOT draggable - only draggable when "Move Siren" is selected
-    });
+    // 3. Create the Marker - NOT draggable by default
+    const newMarker = new maplibregl.Marker({
+        element: element,
+        anchor: 'bottom',
+        draggable: false // Start as NOT draggable - only draggable when "Move Siren" is selected
+    })
+        .setLngLat([lng, lat])
+        .addTo(map);
 
     // 4. Store the data and marker
     newMarker.id = newId;
     newMarker.sirenData = sirenData;
-    
+
     sirenMarkers.push(newMarker);
-    
+
     // 5. Attach event listeners AFTER the marker is fully created and added to array
     attachMarkerListeners(newMarker);
 
@@ -600,7 +750,7 @@ function addSiren(lat, lng, name = null, height = null, sirenType = null) {
 
     // 6. Sync with Python
     syncSirenListWithPython();
-    
+
     // 7. Set this new siren as the active siren
     setActiveSiren(newId);
 }
@@ -609,36 +759,32 @@ function updateSirenProperties(jsonUpdatedData) {
     console.log(`>>> updateSirenProperties called`);
     console.log(`>>> Received type: ${typeof jsonUpdatedData}`);
     console.log(`>>> Received value: ${jsonUpdatedData}`);
-    
+
     try {
         const updatedData = JSON.parse(jsonUpdatedData);
         console.log(`>>> Successfully parsed JSON`);
-        
+
         const marker = sirenMarkers.find(m => m.id === updatedData.id);
 
         if (marker) {
             console.log(`>>> Found marker with ID: ${updatedData.id}`);
-            
+
             // 1. Update the marker's internal data structure
             marker.sirenData = { ...marker.sirenData, ...updatedData };
 
-            // 2. Update the visual title (hover tooltip) on the map
-            marker.title = String(updatedData.name);
-
-            // 2b. Rebuild the visible content so the name label reflects
-            // the edit too (marker.title alone is just a hover tooltip,
-            // not the persistent on-map label).
+            // 2. Rebuild the visible content in place so the name label
+            // reflects the edit too - no listener reattachment needed,
+            // same element (see createLabeledMarkerContent).
             const isActive = marker.id === activeSirenId;
-            marker.content = createMarkerContent(isActive, marker.sirenData.name);
-            attachMarkerListeners(marker);
+            createMarkerContent(isActive, marker.sirenData.name, marker.getElement());
+            marker.getElement().title = String(updatedData.name); // native hover tooltip
 
             // 3. Update marker position if lat/lng changed
-            const newPosition = { lat: updatedData.lat, lng: updatedData.lng };
-            marker.position = newPosition;
+            marker.setLngLat({ lng: updatedData.lng, lat: updatedData.lat });
 
             // 4. Re-sync the full list with Python
             syncSirenListWithPython();
-            
+
             console.log(`>>> Updated marker ${updatedData.id}: position=${updatedData.lat},${updatedData.lng}`);
         } else {
             console.warn(`>>> Marker not found with ID: ${updatedData.id}`);
@@ -657,12 +803,17 @@ function removeSiren(sirenId) {
     const index = sirenMarkers.findIndex(m => m.id === sirenId); // Changed from m.get('id')
 
     if (index !== -1) {
+        // 0. Don't leave a stale reference if the pending-move marker is the one being removed
+        if (pendingMoveMarker === sirenMarkers[index]) {
+            pendingMoveMarker = null;
+        }
+
         // 1. Remove from map
-        sirenMarkers[index].map = null;
-        
+        sirenMarkers[index].remove();
+
         // 2. Remove from array
         sirenMarkers.splice(index, 1);
-        
+
         // 3. If this was the active siren, clear the active state
         if (activeSirenId === sirenId) {
             activeSirenId = null;
@@ -671,7 +822,7 @@ function removeSiren(sirenId) {
                 setActiveSiren(sirenMarkers[0].id);
             }
         }
-        
+
         // 4. Notify Python
         pyqtBridge.sirenRemoved(sirenId);
         syncSirenListWithPython();
@@ -682,7 +833,10 @@ function removeSiren(sirenId) {
  * Clears all sirens from the map.
  */
 function clearAllMarkers() {
-    sirenMarkers.forEach(marker => marker.map = null);
+    if (pendingMoveMarker && sirenMarkers.includes(pendingMoveMarker)) {
+        pendingMoveMarker = null;
+    }
+    sirenMarkers.forEach(marker => marker.remove());
     sirenMarkers = [];
     activeSirenId = null; // Clear active siren
     pyqtBridge.sirenRemoved("all");
@@ -727,7 +881,7 @@ function updateSirenPosition(sirenId, newLat, newLng) {
         marker.sirenData.lat = newLat;
         marker.sirenData.lng = newLng;
         // Turn draggable off after updating position from dragend
-        marker.gmpDraggable = false;
+        marker.setDraggable(false);
         syncSirenListWithPython();
     }
 }
@@ -755,20 +909,57 @@ function syncSirenListWithPython() {
  * @param {number} zAgl - Optional AGL height in meters (for CSV import), default 1.4m (~5ft)
  */
 /**
- * Builds the labeled green-pin content used for analysis point markers -
- * shared by addAnalysisPoint() and updateAnalysisPointProperties() (the
- * latter needs to rebuild it when a point is renamed).
+ * Builds (or, given existingContainer, restyles in place) the labeled
+ * pin content used for analysis point markers - shared by
+ * addAnalysisPoint() and updateAnalysisPointProperties() (the latter
+ * needs to rebuild it when a point is renamed). Green distinguishes
+ * inactive analysis points from inactive siren markers (red); active
+ * points use the same blue-with-glow "this one is selected" language as
+ * active sirens, for a consistent visual vocabulary across marker types.
+ * @param {boolean} isActive - Whether this marker should be styled as active
+ * @param {HTMLElement} [existingContainer] - rebuild into this element instead of creating a new one
  */
-function createAnalysisPointContent(name) {
-    // Green pin distinguishes analysis points from siren markers (red/blue).
-    const pinElement = new google.maps.marker.PinElement({
-        background: '#2ECC71',
-        borderColor: '#1E8449',
-        glyphColor: '#FFFFFF',
-        scale: 1.0
-    });
-    pinElement.element.style.cursor = 'pointer';
-    return createLabeledMarkerContent(pinElement.element, name);
+function createAnalysisPointContent(name, isActive = false, existingContainer = null) {
+    const pinElement = createPinElement(
+        isActive ? '#4A90E2' : '#2ECC71',   // Blue when active, green when inactive
+        isActive ? '#2E5C8A' : '#1E8449',   // Darker border
+        isActive ? 1.3 : 1.0                // Larger when active
+    );
+
+    if (isActive) {
+        pinElement.style.filter = 'drop-shadow(0 0 12px rgba(74, 144, 226, 0.8))';
+    }
+
+    pinElement.style.cursor = 'pointer';
+    return createLabeledMarkerContent(pinElement, name, existingContainer);
+}
+
+/**
+ * Sets an analysis point as the active/selected one, restyling it (and
+ * de-styling the previously active one, if any) - mirrors setActiveSiren,
+ * but without the Python editor notification, since analysis points don't
+ * have a persistent side-panel editor (only the modal properties dialog,
+ * opened separately - see addAnalysisPoint/handleContextMenuAction).
+ * @param {string} pointId
+ */
+function setActiveAnalysisPoint(pointId) {
+    const marker = analysisPointMarkers.find(m => m.id === pointId);
+    if (!marker) {
+        console.warn(`Analysis point marker with ID ${pointId} not found`);
+        return;
+    }
+
+    cancelPendingMoveUnless(marker);
+
+    if (activeAnalysisPointId && activeAnalysisPointId !== pointId) {
+        const prevMarker = analysisPointMarkers.find(m => m.id === activeAnalysisPointId);
+        if (prevMarker) {
+            createAnalysisPointContent(prevMarker.pointData.name, false, prevMarker.getElement());
+        }
+    }
+
+    activeAnalysisPointId = pointId;
+    createAnalysisPointContent(marker.pointData.name, true, marker.getElement());
 }
 
 function addAnalysisPoint(lat, lng, name = null, zAgl = null) {
@@ -783,13 +974,16 @@ function addAnalysisPoint(lat, lng, name = null, zAgl = null) {
         z_agl: (zAgl !== null && zAgl !== undefined) ? zAgl : 1.4
     };
 
-    const newMarker = new google.maps.marker.AdvancedMarkerElement({
-        position: { lat: lat, lng: lng },
-        map: map,
-        title: String(pointData.name),
-        content: createAnalysisPointContent(pointData.name),
-        gmpDraggable: false
-    });
+    const element = createAnalysisPointContent(pointData.name);
+    element.title = String(pointData.name); // native HTML hover tooltip
+
+    const newMarker = new maplibregl.Marker({
+        element: element,
+        anchor: 'bottom',
+        draggable: false
+    })
+        .setLngLat([lng, lat])
+        .addTo(map);
 
     newMarker.id = newId;
     newMarker.pointData = pointData;
@@ -800,6 +994,10 @@ function addAnalysisPoint(lat, lng, name = null, zAgl = null) {
     console.log(`Created analysis point marker with ID: ${newId}`);
 
     syncAnalysisPointListWithPython();
+
+    // Set this new point as the active one (visual styling only, unlike
+    // setActiveSiren - see setActiveAnalysisPoint)
+    setActiveAnalysisPoint(newId);
 
     // Open the properties dialog immediately, same as a freshly-added siren
     // getting its properties shown - lets the user set name/height right away.
@@ -813,12 +1011,13 @@ function updateAnalysisPointProperties(jsonUpdatedData) {
 
         if (marker) {
             marker.pointData = { ...marker.pointData, ...updatedData };
-            marker.title = String(updatedData.name);
-            // Rebuild the visible content so the label reflects a rename
-            // too (marker.title alone is just a hover tooltip).
-            marker.content = createAnalysisPointContent(marker.pointData.name);
-            attachAnalysisPointMarkerListeners(marker);
-            marker.position = { lat: updatedData.lat, lng: updatedData.lng };
+            // Rebuild the visible content in place so the label reflects a
+            // rename too (the element's title attribute is just a hover
+            // tooltip) - no listener reattachment needed, same element.
+            const isActive = marker.id === activeAnalysisPointId;
+            createAnalysisPointContent(marker.pointData.name, isActive, marker.getElement());
+            marker.getElement().title = String(updatedData.name);
+            marker.setLngLat({ lng: updatedData.lng, lat: updatedData.lat });
             syncAnalysisPointListWithPython();
         } else {
             console.warn(`Analysis point marker not found with ID: ${updatedData.id}`);
@@ -834,8 +1033,23 @@ function updateAnalysisPointProperties(jsonUpdatedData) {
 function removeAnalysisPoint(pointId) {
     const index = analysisPointMarkers.findIndex(m => m.id === pointId);
     if (index !== -1) {
-        analysisPointMarkers[index].map = null;
+        // Don't leave a stale reference if the pending-move marker is the one being removed
+        if (pendingMoveMarker === analysisPointMarkers[index]) {
+            pendingMoveMarker = null;
+        }
+
+        analysisPointMarkers[index].remove();
         analysisPointMarkers.splice(index, 1);
+
+        // If this was the active analysis point, clear the active state
+        // and optionally select another one if any remain (mirrors removeSiren).
+        if (activeAnalysisPointId === pointId) {
+            activeAnalysisPointId = null;
+            if (analysisPointMarkers.length > 0) {
+                setActiveAnalysisPoint(analysisPointMarkers[0].id);
+            }
+        }
+
         pyqtBridge.analysisPointRemoved(pointId);
         syncAnalysisPointListWithPython();
     }
@@ -845,8 +1059,12 @@ function removeAnalysisPoint(pointId) {
  * Clears all analysis points from the map.
  */
 function clearAllAnalysisPoints() {
-    analysisPointMarkers.forEach(marker => marker.map = null);
+    if (pendingMoveMarker && analysisPointMarkers.includes(pendingMoveMarker)) {
+        pendingMoveMarker = null;
+    }
+    analysisPointMarkers.forEach(marker => marker.remove());
     analysisPointMarkers = [];
+    activeAnalysisPointId = null; // Clear active analysis point
     pyqtBridge.analysisPointRemoved("all");
     syncAnalysisPointListWithPython();
 }
@@ -866,15 +1084,15 @@ function syncAnalysisPointListWithPython() {
 function importAnalysisPointsFromCSV(jsonPointList) {
     try {
         const pointList = JSON.parse(jsonPointList);
-        const bounds = new google.maps.LatLngBounds();
+        const bounds = new maplibregl.LngLatBounds();
 
         pointList.forEach(point => {
             addAnalysisPoint(point.lat, point.lng, point.name, point.z_agl);
-            bounds.extend({ lat: point.lat, lng: point.lng });
+            bounds.extend([point.lng, point.lat]);
         });
 
         if (!bounds.isEmpty()) {
-            map.fitBounds(bounds);
+            map.fitBounds(bounds, { padding: 40 });
         }
 
         console.log(`Successfully imported and added ${pointList.length} analysis points.`);
@@ -1272,32 +1490,24 @@ function importSirensFromCSV(jsonSirenList) {
     try {
         const sirenList = JSON.parse(jsonSirenList);
 
-        // --- NEW: Initialize LatLngBounds object ---
-        const bounds = new google.maps.LatLngBounds();        
+        const bounds = new maplibregl.LngLatBounds();
 
         // Clear map if starting over (Python handles the clearAllMarkers command explicitly)
         // Here we just add the new sirens
-        
+
         sirenList.forEach(siren => {
             // Note: The CSV headers are mapped to the sirenData properties in Python
             addSiren(siren.lat, siren.lng, siren.name, siren.height, siren.sirenType);
             console.log('trying to add a siren')
             // Extend the bounds to include this new siren's location
-            bounds.extend({ lat: siren.lat, lng: siren.lng });            
+            bounds.extend([siren.lng, siren.lat]);
         });
-        
-        // Fit the map view to the bounds of the imported sirens ---
+
+        // Fit the map view to the bounds of the imported sirens, capped at
+        // zoom 12 - MapLibre's fitBounds takes maxZoom directly, no
+        // separate one-shot 'idle' listener needed the way Google did.
         if (!bounds.isEmpty()) {
-            map.fitBounds(bounds);
-            //  Check and enforce max zoom level ---
-            const listener = google.maps.event.addListener(map, "idle", function() {
-                // Ensure the map doesn't zoom in closer than MAX_IMPORT_ZOOM (15)
-                if (map.getZoom() > 12) {
-                    map.setZoom(12);
-                }
-                // Remove the listener immediately after running once
-                google.maps.event.removeListener(listener);
-            });            
+            map.fitBounds(bounds, { padding: 40, maxZoom: 12 });
         }
 
         console.log(`Successfully imported and added ${sirenList.length} sirens.`);
@@ -1778,3 +1988,10 @@ function setGISLayerVisible(id, isVisible) {
 
     console.log(`GIS layer ${id} visibility set to:`, isVisible);
 }
+
+// MapLibre has no built-in "script loaded, now call my init function"
+// callback the way the old Google Maps script tag's callback=initMap query
+// param provided - this script is injected inline in the HTML body (after
+// the #map div and the MapLibre library's own <script> tag in <head>), so
+// everything initMap() needs already exists by the time this line runs.
+initMap();

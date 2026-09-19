@@ -6,7 +6,8 @@
       "Bash(/c/Users/Mount/anaconda3/envs/GEE_Test/python.exe -c ' *)",
       "Bash(QT_QPA_PLATFORM=offscreen /c/Users/Mount/anaconda3/envs/GEE_Test/python.exe -c ' *)",
       "Bash(PYTHONIOENCODING=utf-8 /c/Users/Mount/anaconda3/envs/GEETest/python.exe -c ' *)",
-      "Bash(PYTHONIOENCODING=utf-8 \"/c/Users/Mount/anaconda3/envs/GEETest/python.exe\" \"C:\\\\Users\\\\Mount\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\c--Users-Mount-OneDrive-Documents-2025-webbased-modeling-GEETest\\\\bdb8381f-3053-4736-ab84-85fbca27cf41\\\\scratchpad\\\\test_gis_upload.py\")"
+      "Bash(PYTHONIOENCODING=utf-8 \"/c/Users/Mount/anaconda3/envs/GEETest/python.exe\" \"C:\\\\Users\\\\Mount\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\c--Users-Mount-OneDrive-Documents-2025-webbased-modeling-GEETest\\\\bdb8381f-3053-4736-ab84-85fbca27cf41\\\\scratchpad\\\\test_gis_upload.py\")",
+      "Bash(node --check map_logic.js)"
     ],
     "additionalDirectories": [
       "C:\\Users\\Mount\\AppData\\Local\\Temp\\claude\\c--Users-Mount-OneDrive-Documents-2025-webbased-modeling-GEETest\\a7d17d61-9ac0-42d0-a1ca-ccb9fef914d5\\scratchpad"

@@ -105,8 +105,11 @@ DEFAULT_MAP_CENTER_LAT = 35.595
 DEFAULT_MAP_CENTER_LNG = -82.551
 DEFAULT_MAP_ZOOM = 12
 
-# Google Maps API Key (should be moved to environment variable in production)
-GOOGLE_MAPS_API_KEY = "AIzaSyB-Op9mKMqUWwcYrPDNWXkSAB0sBFi94FI"
+# MapTiler API Key - free tier, get your own at https://cloud.maptiler.com/account/keys/
+# (should be moved to an environment variable in production). Injected into
+# map_logic.js by app.py's _load_html_content_from_file_system(), replacing
+# the <<<MAPTILER_KEY_PLACEHOLDER>>> placeholder there.
+MAPTILER_API_KEY = "IfI0f9jx0fawXYO7XYPj"
 
 
 # =============================================================================

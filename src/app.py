@@ -10,6 +10,7 @@ import shutil
 from datetime import datetime
 from shapely.ops import unary_union
 from csv_importer import SmartCSVImporter
+import config
 
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QDockWidget, QWidget, QVBoxLayout,
@@ -275,8 +276,13 @@ class SirenAnalysisApp(QMainWindow):
         
     def _load_html_content_from_file_system(self):
         """
-        Reads the content of the HTML and JavaScript files, extracts the API key, 
-        and injects the JS into the HTML.
+        Reads the HTML/JS files, injects the MapTiler API key, and injects
+        the JS into the HTML. config.MAPTILER_API_KEY is the single source
+        of truth for the key - map_logic.js references a
+        <<<MAPTILER_KEY_PLACEHOLDER>>> placeholder that gets substituted
+        directly here, replacing the previous approach (a hardcoded Google
+        Maps key duplicated in both config.py, unused, and map_logic.js,
+        extracted back out via regex and stripped before injection).
         """
         try:
             # 1. Determine absolute paths for both files
@@ -292,28 +298,18 @@ class SirenAnalysisApp(QMainWindow):
             # 3. Read JavaScript logic
             with open(js_path, 'r', encoding='utf-8') as f:
                 js_content = f.read()
-            
+
             with open(contour_controls_path, 'r', encoding='utf-8') as f:
                 contour_controls_content = f.read()
 
-            # --- EXTRACT API KEY FROM JS ---
-            key_match = re.search(r"const API_KEY\s*=\s*'([^']+)'", js_content)
-            if not key_match:
-                print("Error: API_KEY not found in map_logic.js. Check file format.")
-                return "<h1>API Key Extraction Error</h1>"
-
-            actual_api_key = key_match.group(1).strip()
-            # Remove the API Key definition from the JS content before injection
-            js_content = re.sub(r"const API_KEY\s*=\s*'[^']+'\s*;", '', js_content) 
-
-            # --- INJECT API KEY INTO HTML LINK ---
-            html_content = html_content.replace('<<<API_KEY_PLACEHOLDER>>>', actual_api_key)
+            # --- INJECT MAPTILER API KEY INTO JS ---
+            js_content = js_content.replace('<<<MAPTILER_KEY_PLACEHOLDER>>>', config.MAPTILER_API_KEY)
 
             # --- INJECT JS MAP CODE INTO HTML ---
-            js_injection_tag = f"<script>{js_content}</script>"            
+            js_injection_tag = f"<script>{js_content}</script>"
             combined_html = html_content.replace('<script src="map_logic.js"></script>', js_injection_tag)
 
-            # --- INJECT CONTOUR CONTROLS JS --- 
+            # --- INJECT CONTOUR CONTROLS JS ---
             contour_controls_injection = f"<script>{contour_controls_content}</script>"
             combined_html = combined_html.replace('<script src="contour_controls.js"></script>', contour_controls_injection)
 
@@ -1036,8 +1032,12 @@ class SirenAnalysisApp(QMainWindow):
             print(f"JS Callback Result: {result}")
             
     def _clear_all_sirens(self):
-        """Instructs JS to clear all markers."""
+        """Instructs JS to clear all sirens and analysis points - used for a
+        full scenario reset (New Case, Open Case). Analysis points were
+        never wired into this before - confirmed via live testing that
+        New Case cleared sirens but left analysis points behind."""
         self._call_js_method("clearAllMarkers")
+        self._call_js_method("clearAllAnalysisPoints")
         
     def _show_siren_properties_dialog(self, siren_data_json):
         """Loads data into the persistent editor (replaces the old modal dialog)."""
