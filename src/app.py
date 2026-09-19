@@ -897,6 +897,10 @@ class SirenAnalysisApp(QMainWindow):
         gis_button_row.addWidget(self.gis_store_button)
         gis_layout.addLayout(gis_button_row)
 
+        self.gis_ab_mode_checkbox = QCheckBox("A/B Compare Mode (show only one layer at a time)")
+        self.gis_ab_mode_checkbox.stateChanged.connect(self._toggle_gis_ab_mode)
+        gis_layout.addWidget(self.gis_ab_mode_checkbox)
+
         self.gis_layers_list_widget = QListWidget()
         self.gis_layers_list_widget.setMinimumHeight(160)
         gis_layout.addWidget(self.gis_layers_list_widget)
@@ -911,6 +915,7 @@ class SirenAnalysisApp(QMainWindow):
         # Persistent GIS Upload layers (imported files + stored past
         # results) - independent of the live per-siren contour display.
         self.gis_layers = []
+        self.gis_ab_mode = False
 
         return gis_tab
 
@@ -2487,6 +2492,9 @@ class SirenAnalysisApp(QMainWindow):
         """Registers a new GISLayer, displays it on the map, and refreshes the list widget."""
         self.gis_layers.append(layer)
 
+        if self.gis_ab_mode and layer.visible:
+            self._hide_other_gis_layers(layer.id)
+
         style_info = {'type': layer.layer_type}
         if layer.layer_type == 'flat':
             style_info['color'] = '#3388ff'
@@ -2549,13 +2557,39 @@ class SirenAnalysisApp(QMainWindow):
 
         return widget
 
+    def _hide_other_gis_layers(self, keep_layer_id):
+        """A/B Compare Mode helper: hides every GIS layer except keep_layer_id."""
+        for layer in self.gis_layers:
+            if layer.id != keep_layer_id and layer.visible:
+                layer.visible = False
+                self._call_js_method('setGISLayerVisible', layer.id, False)
+
     def _toggle_gis_layer_visibility(self, layer_id, visible):
-        """Shows/hides one GIS Upload layer, independent of every other layer."""
+        """Shows/hides one GIS Upload layer. In A/B Compare Mode, showing one layer hides every other one first."""
+        if self.gis_ab_mode and visible:
+            self._hide_other_gis_layers(layer_id)
+
         for layer in self.gis_layers:
             if layer.id == layer_id:
                 layer.visible = visible
                 break
         self._call_js_method('setGISLayerVisible', layer_id, visible)
+
+        if self.gis_ab_mode and visible:
+            self._refresh_gis_layer_list()
+
+    def _toggle_gis_ab_mode(self, state):
+        """Enables/disables A/B Compare Mode. Turning it on hides every GIS layer as a clean starting point; checking a layer afterward hides whichever one was previously shown."""
+        self.gis_ab_mode = (state == Qt.CheckState.Checked.value)
+        if self.gis_ab_mode:
+            for layer in self.gis_layers:
+                if layer.visible:
+                    layer.visible = False
+                    self._call_js_method('setGISLayerVisible', layer.id, False)
+            self._refresh_gis_layer_list()
+            self.update_status("A/B Compare Mode enabled - select one GIS layer at a time.")
+        else:
+            self.update_status("A/B Compare Mode disabled.")
 
     def _remove_gis_layer(self, layer_id):
         """Removes one GIS Upload layer permanently from the list and the map."""
