@@ -227,24 +227,38 @@ class USGSElevationFetcher:
         
         # Download
         start_time = time.time()
-        
+
         try:
-            response = self.session.get(
-                self.base_url, 
-                params=params, 
-                stream=True,
-                timeout=180  # 3 minute timeout
-            )
-            
-            # Check for errors
-            if response.status_code != 200:
+            # Transient upstream errors (502/503/504) are common on USGS's
+            # ImageServer under load and usually clear up within a few
+            # seconds - retry those a few times before giving up, rather
+            # than failing the whole multi-tile fetch over one blip.
+            transient_statuses = (502, 503, 504)
+            max_attempts = 3
+            for attempt in range(1, max_attempts + 1):
+                response = self.session.get(
+                    self.base_url,
+                    params=params,
+                    stream=True,
+                    timeout=180  # 3 minute timeout
+                )
+
+                if response.status_code == 200:
+                    break
+
+                if response.status_code in transient_statuses and attempt < max_attempts:
+                    wait_s = 2 * attempt
+                    print(f"⚠️  USGS API returned {response.status_code} (attempt {attempt}/{max_attempts}), retrying in {wait_s}s...")
+                    time.sleep(wait_s)
+                    continue
+
                 error_details = self._parse_error_response(response)
                 raise Exception(
                     f"USGS API error: {response.status_code}\n"
                     f"Details: {error_details}\n"
                     f"Request: bbox={west},{south},{east},{north}, size={width_pixels}×{height_pixels}"
                 )
-            
+
             # Check if response is actually a GeoTIFF
             content_type = response.headers.get('content-type', '')
             if 'image' not in content_type and 'tiff' not in content_type and 'octet-stream' not in content_type:
