@@ -173,6 +173,7 @@ class CalculationJob:
         LL_COORD, UR_COORD = get_study_area_corners(siren_list)
         self.study_area = StudyArea(
             LL_COORD, UR_COORD,
+            calcFoliage=parameters.get('foliage_enabled', False),
             impedance_preset=parameters.get('impedance_preset', 'recommended')
         )
         self.siren_list = siren_list
@@ -955,7 +956,10 @@ class CalculationJob:
 
         # 1. Create propagation paths (vectorized)
         paths = PropagationPaths(siren, receivers, study_area, n_samples=100)
-        paths.precompute_all()
+        paths.precompute_all(
+            include_foliage=self.parameters.get('foliage_enabled', False),
+            foliage_threshold_pct=self.parameters.get('foliage_threshold_pct', 70.0)
+        )
 
         # Check again after the longest single blocking call
         if self._cancel_check and self._cancel_check():

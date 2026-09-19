@@ -545,36 +545,220 @@ def calculate_miscellaneous(paths, source_levels: np.ndarray,
     """
     Calculate miscellaneous attenuation (foliage, buildings, etc.).
 
-    PLACEHOLDER for foliage/buildings - always returns zero for now,
-    regardless of 'foliage_enabled'. The GUI's "Use foliage model?"
-    toggle and canopy-cover threshold slider are wired through to
-    'foliage_enabled'/'foliage_threshold_pct' here (and into the
-    calculation metadata manifest) so the setting is recorded and this
-    is the intended hook point - the actual NLCD-forest-classification +
-    Annex A.5 attenuation math is still TODO (see TODO.txt).
+    Implements both ISO 9613-2 foliage methods, using the foliage path
+    length d_f = d1+d2 that PropagationPaths.precompute_foliage() computes
+    via the 15-degree-line construction - see
+    foliage_attenuation_design_spec.md:
+    - A.2.2 (simplified, Table A.1 lookup) - the default.
+    - A.2.3 (detailed, Table A.6 Light/Normal/Dense forest-density presets)
+      - an optional add-on, selected via 'foliage_method' = 'detailed'.
+      Not a stack-on-top-of-A.2.2 addition (that would double-count the
+      same physical effect) - it's an alternative calculation for the same
+      term, mutually exclusive with A.2.2.
+
+    Buildings/industrial-site attenuation (Annex A.3/A.4) remain
+    unimplemented placeholders (always zero).
 
     Args:
-        paths: PropagationPaths object with pre-computed data
+        paths: PropagationPaths object with pre-computed data. Needs
+            paths.foliage_path_length_m (i.e. precompute_all() was called
+            with include_foliage=True) for foliage attenuation to be
+            non-zero; falls back to zero with a note if it wasn't computed.
+            A.2.3 additionally needs paths.foliage_avg_tcc_pct (populated
+            by the same precompute_foliage() call).
         source_levels: Source spectrum [frequencies, levels]
-        parameters: Dict with calculation parameters. 'foliage_enabled'
-            (bool, default False) and 'foliage_threshold_pct' (0-100,
-            default 70) - read here but not yet acted on.
+        parameters: Dict with calculation parameters.
+            'foliage_enabled' (bool, default False) gates whether foliage
+                attenuation is applied at all.
+            'foliage_method' ('simplified' or 'detailed', default
+                'simplified') picks A.2.2 vs A.2.3. Intended to only be
+                offered as 'detailed' under the 2024 edition in the GUI
+                (A.2.3 is a 2024-only addition to the standard) - not
+                enforced here since edition selection is separate GUI work.
+            'foliage_normal_threshold_pct' / 'foliage_dense_threshold_pct'
+                (default 80.0 / 90.0) - average-TCC%-over-qualifying-steps
+                cutoffs picking Light vs Normal vs Dense (Table A.6), only
+                used when foliage_method='detailed'. Arbitrary starting
+                defaults, not derived from the standard (which doesn't
+                define %-canopy-cover cutoffs for its classes at all) -
+                meaningful only above 'foliage_threshold_pct' (the "is this
+                forest at all" presence threshold), since a path's average
+                can never be below that. Intended to be user-adjustable in
+                the GUI, same as foliage_threshold_pct already is.
 
     Returns:
         np.ndarray: Miscellaneous attenuation in dB, shape (n_receivers, n_frequencies)
     """
     n_receivers = paths.n_paths
-    n_frequencies = len(source_levels[0, :])
+    frequencies = source_levels[0, :]
+    n_frequencies = len(frequencies)
 
-    if parameters.get('foliage_enabled', False):
-        print("  NOTE: Foliage model is enabled in the GUI, but the foliage "
-              "attenuation calculation is not implemented yet - "
-              "calculate_miscellaneous() is still returning zero.")
-
-    # Placeholder: no miscellaneous attenuation
     Amisc = np.zeros((n_receivers, n_frequencies))
 
+    if not parameters.get('foliage_enabled', False):
+        return Amisc
+
+    d_f = getattr(paths, 'foliage_path_length_m', None)
+    if d_f is None:
+        print("  NOTE: Foliage model is enabled in the GUI, but "
+              "PropagationPaths.precompute_all() wasn't called with "
+              "include_foliage=True - calculate_miscellaneous() is "
+              "returning zero foliage attenuation.")
+        return Amisc
+
+    foliage_method = parameters.get('foliage_method', 'simplified')
+
+    if foliage_method == 'detailed':
+        avg_tcc_pct = getattr(paths, 'foliage_avg_tcc_pct', None)
+        if avg_tcc_pct is None:
+            print("  NOTE: foliage_method='detailed' but "
+                  "paths.foliage_avg_tcc_pct wasn't computed - falling "
+                  "back to zero foliage attenuation.")
+            return Amisc
+        Amisc += _calculate_foliage_attenuation_detailed(
+            d_f, avg_tcc_pct, frequencies,
+            normal_threshold_pct=parameters.get('foliage_normal_threshold_pct', 80.0),
+            dense_threshold_pct=parameters.get('foliage_dense_threshold_pct', 90.0)
+        )
+    else:
+        Amisc += _calculate_foliage_attenuation(d_f, frequencies)
+
     return Amisc
+
+
+# Table A.1 (ISO 9613-2:2024 Annex A.2.2 - unchanged from the 1996 edition):
+# attenuation of an octave band of noise due to propagation a distance d_f
+# through dense foliage.
+_FOLIAGE_OCTAVE_FREQS = np.array([63, 125, 250, 500, 1000, 2000, 4000, 8000])
+_FOLIAGE_TABLE_A1_DB_10_20M = np.array([0, 0, 1, 1, 1, 1, 2, 3], dtype=np.float64)
+_FOLIAGE_TABLE_A1_DB_PER_M_20_200M = np.array(
+    [0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.09, 0.12]
+)
+
+
+def _calculate_foliage_attenuation(d_f: np.ndarray, frequencies: np.ndarray) -> np.ndarray:
+    """
+    Table A.1 lookup: 0 dB below 10m, fixed per-band dB values for
+    10m <= d_f < 20m, per-band dB/m rates for 20m <= d_f <= 200m (capped at
+    the 200m rate beyond that - "for path lengths greater than 200m... the
+    attenuation for 200m should be used"). Vectorized over receivers, then
+    interpolated from the 8 octave bands onto the requested frequency grid
+    the same way calculate_ground_attenuation does.
+
+    Args:
+        d_f: (n_receivers,) foliage path length in metres
+        frequencies: (n_frequencies,) requested output frequencies
+
+    Returns:
+        np.ndarray (n_receivers, n_frequencies)
+    """
+    n_receivers = len(d_f)
+    d_f_capped = np.minimum(d_f, 200.0)
+
+    Afol_octave = np.zeros((n_receivers, 8))
+
+    in_short_band = (d_f_capped >= 10.0) & (d_f_capped < 20.0)
+    Afol_octave[in_short_band, :] = _FOLIAGE_TABLE_A1_DB_10_20M
+
+    in_long_band = d_f_capped >= 20.0
+    Afol_octave[in_long_band, :] = (
+        d_f_capped[in_long_band, np.newaxis] * _FOLIAGE_TABLE_A1_DB_PER_M_20_200M[np.newaxis, :]
+    )
+    # d_f < 10m stays zero, per Table A.1's own stated range.
+
+    Afol = np.empty((n_receivers, len(frequencies)))
+    log_freqs = np.log10(frequencies)
+    log_octave_freqs = np.log10(_FOLIAGE_OCTAVE_FREQS)
+    for i in range(n_receivers):
+        Afol[i, :] = np.interp(log_freqs, log_octave_freqs, Afol_octave[i, :])
+
+    return Afol
+
+
+# ── A.2.3 (2024 only): detailed method using Table A.6's forest-density
+# presets and Formula A.3's regression - see foliage_attenuation_design_spec.md §6/§7.
+
+# Table A.4 - weighting factors for forest stands, dB/km per octave band.
+_FOREST_G0 = np.array([-9.32, -17.70, -17.16, -8.34, -3.31, 3.27, 8.05, 12.84])
+_FOREST_GD = np.array([0.08, 0.15, -0.02, -0.12, -0.19, -0.32, -0.38, -0.44])
+_FOREST_GG = np.array([0.23, 0.61, 0.85, 0.80, 0.74, 0.70, 0.64, 0.58])
+_FOREST_GV = np.array([0.03, 0.05, 0.08, 0.07, 0.07, 0.07, 0.07, 0.08])
+_FOREST_GS = np.array([-0.87, -1.63, -0.63, 1.35, 2.99, 4.62, 4.65, 4.68])
+_FOREST_GZ = np.array([-2.97, -5.42, -5.38, -2.53, -0.52, 2.74, 7.47, 12.21])
+
+# Table A.6 - Classes of forest densities: D (stem diameter, cm), G (basal
+# area, m2/1e4m2), V (standing stock, m3/1e4m2), S (horizontal structuring
+# class), Z (low-height foliage class). Index order (0/1/2) matches the
+# density_class indices used in _calculate_foliage_attenuation_detailed.
+_FOREST_CLASS_PARAMS = (
+    dict(D=10, G=15, V=100, S=0, Z=0),   # 0 = Light forest
+    dict(D=25, G=32, V=250, S=1, Z=1),   # 1 = Normal forest
+    dict(D=40, G=50, V=400, S=2, Z=2),   # 2 = Dense forest
+)
+
+
+def _forest_class_k_lin() -> np.ndarray:
+    """
+    Formula A.3 for each of Table A.6's three preset classes: K_lin (dB/km)
+    per octave band, clamped >= 0 ("Values less than 0 resulting from the
+    regression calculation... are set to 0" per the standard's own Note 2).
+    Computed once at import time - the three classes' parameters are fixed.
+
+    Returns:
+        np.ndarray (3, 8) - rows are [Light, Normal, Dense], columns are
+        the 8 octave bands (63-8000 Hz).
+    """
+    k_lin = np.zeros((3, 8))
+    for i, p in enumerate(_FOREST_CLASS_PARAMS):
+        k = (_FOREST_G0 + _FOREST_GD * p['D'] + _FOREST_GG * p['G']
+             + _FOREST_GV * p['V'] + _FOREST_GS * p['S'] + _FOREST_GZ * p['Z'])
+        k_lin[i, :] = np.maximum(k, 0.0)
+    return k_lin
+
+
+_FOREST_K_LIN = _forest_class_k_lin()
+
+
+def _calculate_foliage_attenuation_detailed(d_f: np.ndarray, avg_tcc_pct: np.ndarray,
+                                            frequencies: np.ndarray,
+                                            normal_threshold_pct: float,
+                                            dense_threshold_pct: float) -> np.ndarray:
+    """
+    ISO 9613-2:2024 Annex A.2.3 (detailed method), using Table A.6's three
+    preset forest-density classes rather than real measured stand-inventory
+    data (which NLCD/TCC/GLAD can't provide - see design doc §6). Each
+    receiver is classified Light/Normal/Dense from the average TCC% over
+    its own qualifying (in-canopy) steps - PropagationPaths.precompute_foliage()
+    computes this alongside d_f itself. A_fol = K_lin(class) x d_f/1000,
+    the same distance-scaling pattern A.2.2 uses (Formula A.3 gives a
+    dB/km rate, not an absolute dB value).
+
+    Args:
+        d_f: (n_receivers,) foliage path length in metres
+        avg_tcc_pct: (n_receivers,) mean TCC% over qualifying steps only
+        frequencies: (n_frequencies,) requested output frequencies
+        normal_threshold_pct: avg_tcc_pct at/above this -> Normal (else Light)
+        dense_threshold_pct: avg_tcc_pct at/above this -> Dense (overrides Normal)
+
+    Returns:
+        np.ndarray (n_receivers, n_frequencies)
+    """
+    n_receivers = len(d_f)
+
+    density_class = np.zeros(n_receivers, dtype=int)  # default: Light
+    density_class[avg_tcc_pct >= normal_threshold_pct] = 1  # Normal
+    density_class[avg_tcc_pct >= dense_threshold_pct] = 2   # Dense
+
+    k_lin_per_receiver = _FOREST_K_LIN[density_class, :]  # (n_receivers, 8)
+    Afol_octave = k_lin_per_receiver * (d_f[:, np.newaxis] / 1000.0)
+
+    Afol = np.empty((n_receivers, len(frequencies)))
+    log_freqs = np.log10(frequencies)
+    log_octave_freqs = np.log10(_FOLIAGE_OCTAVE_FREQS)
+    for i in range(n_receivers):
+        Afol[i, :] = np.interp(log_freqs, log_octave_freqs, Afol_octave[i, :])
+
+    return Afol
 
 
 # =============================================================================

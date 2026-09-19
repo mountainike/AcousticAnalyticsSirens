@@ -35,5 +35,14 @@ geopy==2.4.1
 matplotlib==3.10.7
 scikit-image==0.25.2
 
-# USGS 3DEP / NLCD data fetching (USGSElevationFetcher.py, NLCDFetcher.py)
+# USGS 3DEP / NLCD / GLAD data fetching (USGSElevationFetcher.py,
+# NLCDFetcher.py, CensusFetcherAPI.py)
 requests==2.32.5
+
+# Makes Python's ssl module defer to the OS's own certificate trust store
+# instead of its bundled certifi list - needed because some environments
+# (e.g. antivirus/endpoint-security HTTPS scanning, which re-signs traffic
+# with its own locally-trusted root cert) are trusted by Windows but not by
+# Python's default cert list, breaking every requests-based fetch above
+# with SSLCertVerificationError otherwise. See foliage_attenuation_design_spec.md.
+truststore==0.10.4

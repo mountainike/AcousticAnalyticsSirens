@@ -89,18 +89,34 @@ class PropagationPaths:
         self.distance_samples = None      # (n_receivers, n_samples)
         self.impedance_samples = None     # (n_receivers, n_samples)
         self.elevation_samples = None     # (n_receivers, n_samples)
+
+        # Foliage path length data (populated by precompute_foliage, only if
+        # requested via precompute_all(include_foliage=True))
+        self.d1_m = None                  # (n_receivers,) - foliage path length near source
+        self.d2_m = None                  # (n_receivers,) - foliage path length near receiver
+        self.foliage_path_length_m = None # (n_receivers,) - d1+d2, clamped to horizontal_distances
+        self.foliage_avg_tcc_pct = None   # (n_receivers,) - mean TCC% over qualifying steps only
     
     # =========================================================================
     # PUBLIC METHODS
     # =========================================================================
     
-    def precompute_all(self, include_foliage: bool = False):
+    def precompute_all(self, include_foliage: bool = False,
+                        foliage_threshold_pct: float = 70.0):
         """
         Convenience method to run all pre-computations at once.
-        
+
         Args:
-            include_foliage: Whether to sample tree canopy data (not implemented yet)
-        
+            include_foliage: Whether to also compute the foliage path length
+                (self.foliage_path_length_m) via precompute_foliage(). Needs
+                'NLCD', 'TCC', 'CHM', and 'ELV' all present on study_area;
+                degrades to zero foliage path length (with a printed note)
+                if any are missing, rather than failing the calculation.
+            foliage_threshold_pct: Minimum NLCD tree-canopy-cover percentage
+                for a step to count as dense enough foliage - same
+                value/default as the GUI's foliage_threshold_pct slider.
+                Only used when include_foliage is True.
+
         Usage:
             paths = PropagationPaths(siren, receivers, study_area)
             paths.precompute_all()
@@ -111,10 +127,12 @@ class PropagationPaths:
         print(f"  Receivers: {self.n_paths:,} points")
         print(f"  Samples per path: {self.n_samples}")
         print(f"  Active frequency bands: {self.n_active_bands} of 22")
-        
+
         self.precompute_geometry()
         self.precompute_line_samples()
-        
+        if include_foliage:
+            self.precompute_foliage(canopy_threshold_pct=foliage_threshold_pct)
+
         print(f"✅ Propagation paths ready\n")
     
     def precompute_geometry(self):
@@ -251,6 +269,174 @@ class PropagationPaths:
             print(f"    ⚠️  Elevation raster not available")
             self.elevation_samples = None
     
+    def precompute_foliage(self, step_m: float = 10.0, max_steps: int = 20,
+                            canopy_threshold_pct: float = 70.0):
+        """
+        Compute the foliage path length d_f = d1 + d2 for every path, per
+        ISO 9613-2 Annex A.2's 15-degree-line construction (Figures A.1/A.2).
+        See foliage_attenuation_design_spec.md §5 for the full design
+        rationale; this is the implementation of that design.
+
+        d1 (near the source) and d2 (near the receiver) are each found by
+        walking outward in step_m increments, up to max_steps, along a line
+        that starts at the endpoint's actual ground elevation + AGL height
+        and climbs at 15 degrees to the horizontal. A step qualifies (counts
+        toward the total) if the local canopy top (terrain + tree height,
+        only where the forest mask is true) exceeds the line's elevation at
+        that point. Qualifying steps are summed regardless of gaps between
+        them (deliberate - see design doc). d1+d2 is clamped to the path's
+        horizontal distance, since short/medium paths (<2*max_steps*step_m)
+        would otherwise let the two 200m search windows overlap in the
+        middle and double-count the same ground.
+
+        Requires 'NLCD', 'TCC', 'CHM', and 'ELV' rasters on study_area.
+        Degrades to zero foliage path length (with a printed note) if any
+        are missing - most likely 'CHM', since the tree-height data source
+        isn't wired in yet (StudyArea._init_tree_height_raster()).
+        """
+        print(f"  Computing foliage path length...")
+
+        required = ['NLCD', 'TCC', 'CHM', 'ELV']
+        missing = [key for key in required if key not in self.study_area.rasters]
+
+        self.d1_m = np.zeros(self.n_paths)
+        self.d2_m = np.zeros(self.n_paths)
+        self.foliage_path_length_m = np.zeros(self.n_paths)
+        self.foliage_avg_tcc_pct = np.zeros(self.n_paths)
+
+        if missing:
+            print(f"    ⚠️  Foliage data not available ({', '.join(missing)} missing) "
+                  f"- skipping, foliage path length = 0 for all receivers")
+            return
+
+        distances = np.arange(1, max_steps + 1) * step_m
+        max_valid_steps = np.minimum(
+            max_steps, np.floor(self.horizontal_distances / step_m).astype(int)
+        )
+
+        self.d1_m, avg_tcc_1, count_1 = self._walk_foliage(
+            origin_lat=self.source.lat, origin_lon=self.source.lng,
+            origin_ground_elev=self.source_ground_elev, origin_agl=self.source.height_m,
+            bearings_deg=self.bearing_deg, distances=distances,
+            max_valid_steps=max_valid_steps, step_m=step_m,
+            canopy_threshold_pct=canopy_threshold_pct
+        )
+
+        receiver_lats = np.array([r.lat for r in self.receivers])
+        receiver_lons = np.array([r.lon for r in self.receivers])
+        receiver_agl = np.array([r.z_agl for r in self.receivers])
+        reverse_bearings = (self.bearing_deg + 180.0) % 360.0
+
+        self.d2_m, avg_tcc_2, count_2 = self._walk_foliage(
+            origin_lat=receiver_lats, origin_lon=receiver_lons,
+            origin_ground_elev=self.receiver_ground_elevs, origin_agl=receiver_agl,
+            bearings_deg=reverse_bearings, distances=distances,
+            max_valid_steps=max_valid_steps, step_m=step_m,
+            canopy_threshold_pct=canopy_threshold_pct
+        )
+
+        # d1+d2 can't legitimately exceed the path length (that would mean
+        # more forest than the path is long) - clamp rather than trying to
+        # prevent the two search windows from overlapping during the walk.
+        self.foliage_path_length_m = np.minimum(
+            self.d1_m + self.d2_m, self.horizontal_distances
+        )
+
+        # Combined average TCC% over every qualifying step on both sides -
+        # weighted by qualifying step count per side, not a plain average of
+        # the two sides' averages (a side with 15 qualifying steps should
+        # outweigh a side with 2). Feeds A.2.3's Light/Normal/Dense pick -
+        # see ISO9613.py's _calculate_foliage_attenuation_detailed() and
+        # foliage_attenuation_design_spec.md.
+        total_qualifying_steps = count_1 + count_2
+        self.foliage_avg_tcc_pct = np.where(
+            total_qualifying_steps > 0,
+            (avg_tcc_1 * count_1 + avg_tcc_2 * count_2) / np.maximum(total_qualifying_steps, 1),
+            0.0
+        )
+
+        n_with_foliage = int(np.sum(self.foliage_path_length_m > 0))
+        if n_with_foliage:
+            mean_df = self.foliage_path_length_m[self.foliage_path_length_m > 0].mean()
+            print(f"    ✅ Foliage path length: {n_with_foliage:,} of {self.n_paths:,} "
+                  f"receivers have d_f > 0 (mean {mean_df:.1f}m where present)")
+        else:
+            print(f"    ✅ Foliage path length: no qualifying receivers (d_f = 0 for all)")
+
+    def _walk_foliage(self, origin_lat, origin_lon, origin_ground_elev, origin_agl,
+                       bearings_deg, distances, max_valid_steps, step_m,
+                       canopy_threshold_pct):
+        """
+        Shared walker for both the source-side (d1) and receiver-side (d2)
+        searches in precompute_foliage(). origin_lat/lon/ground_elev/agl may
+        be scalars (source: one shared origin) or (n_paths,) arrays
+        (receivers: one origin per path) - numpy broadcasting handles both.
+
+        Returns:
+            3-tuple of np.ndarray, each (n_paths,):
+            - distance_m: qualifying step count * step_m
+            - avg_tcc_pct: mean TCC% over qualifying steps only (0.0 where
+              there were none - caller must check qualifying_step_count,
+              not treat 0.0 here as a real average)
+            - qualifying_step_count: raw count, used by the caller to
+              weight-average this side's avg_tcc_pct against the other side's
+        """
+        study_area = self.study_area
+
+        nlcd = study_area.batch_radial_samples(
+            origin_lat, origin_lon, bearings_deg, distances, 'NLCD', interpolate=False
+        )
+        tcc = study_area.batch_radial_samples(
+            origin_lat, origin_lon, bearings_deg, distances, 'TCC', interpolate=False
+        )
+        chm = study_area.batch_radial_samples(
+            origin_lat, origin_lon, bearings_deg, distances, 'CHM', interpolate=False
+        )
+        terrain = study_area.batch_radial_samples(
+            origin_lat, origin_lon, bearings_deg, distances, 'ELV', interpolate=True
+        )
+
+        # Forest mask: qualifying NLCD class (41/42/43 forest, 90 woody
+        # wetlands) AND dense enough canopy cover - see design doc §4.
+        forest_classes = (41, 42, 43, 90)
+        is_forest_class = np.isin(nlcd, forest_classes)
+        dense_enough = tcc >= canopy_threshold_pct
+        mask = is_forest_class & dense_enough
+
+        # GLAD's encoding: 0-60 = height (m), 101=water, 102=snow/ice,
+        # 103=nodata - none of the sentinels are real heights.
+        chm_clean = np.where(chm >= 100, 0.0, chm)
+        effective_height = np.where(mask, chm_clean, 0.0)
+        canopy_top_elev = terrain + effective_height
+
+        origin_ground_elev_arr = np.asarray(origin_ground_elev, dtype=np.float64).reshape(-1, 1)
+        origin_agl_arr = np.asarray(origin_agl, dtype=np.float64).reshape(-1, 1)
+        line_elev = (
+            origin_ground_elev_arr + origin_agl_arr
+            + distances[np.newaxis, :] * np.tan(np.radians(15.0))
+        )
+
+        qualifies = canopy_top_elev > line_elev
+
+        step_indices = np.arange(1, len(distances) + 1)[np.newaxis, :]
+        within_range = step_indices <= max_valid_steps[:, np.newaxis]
+        qualifies = qualifies & within_range
+
+        qualifying_step_count = np.sum(qualifies, axis=1)
+        # Average TCC% over qualifying steps only (per user decision - "so
+        # as not to average in zeros" from open ground/non-forest steps,
+        # which would understate how dense the actual forest encountered
+        # is). Feeds the A.2.3 Light/Normal/Dense classification - see
+        # foliage_attenuation_design_spec.md.
+        tcc_sum_qualifying = np.sum(np.where(qualifies, tcc, 0.0), axis=1)
+        avg_tcc_qualifying = np.where(
+            qualifying_step_count > 0,
+            tcc_sum_qualifying / np.maximum(qualifying_step_count, 1),
+            0.0
+        )
+
+        return qualifying_step_count * step_m, avg_tcc_qualifying, qualifying_step_count
+
     # =========================================================================
     # UTILITY METHODS
     # =========================================================================

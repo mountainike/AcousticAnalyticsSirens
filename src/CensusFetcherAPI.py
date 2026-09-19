@@ -24,6 +24,14 @@ import geopandas as gpd
 import pickle
 
 import config
+import truststore
+# Makes requests' TLS verification defer to the OS certificate store rather
+# than Python's bundled certifi list - some environments (e.g. antivirus
+# HTTPS-scanning, which re-signs traffic with a root cert Windows trusts but
+# certifi doesn't know about) otherwise break every HTTPS request here with
+# SSLCertVerificationError. Safe to call more than once if other fetcher
+# modules also call it. See foliage_attenuation_design_spec.md.
+truststore.inject_into_ssl()
 
 
 # State FIPS code to name mapping (used as fallback if API doesn't return state name)
