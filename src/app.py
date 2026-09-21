@@ -2,6 +2,7 @@ import os
 import json
 import uuid
 import glob
+import numpy as np
 import pandas as pd
 import geopandas as gpd
 import zipfile
@@ -249,6 +250,7 @@ class SirenAnalysisApp(QMainWindow):
         self.siren_objects = []
         self.analysis_points = []  # [{'id','name','lat','lng','z_agl'}, ...] - see sync_analysis_point_list
         self.last_receivers = None  # Receiver objects from the most recent calculation (grid + analysis points)
+        self.last_receivers_by_siren = {}  # siren.id -> that siren's grid+validation+user Receivers (Individual mode only) - see _get_level_at_point
         self.combined_contour = None  # Storage for combined contour object # Stores Siren class in a list
         self.fema_contour = None  # Dedicated 60/70 dBC contour, independent of display levels
         self.last_metadata_file = None  # Forensic-trail JSON from the most recent calculation - copied alongside exported contours, see _export_selected_contours
@@ -1119,7 +1121,51 @@ class SirenAnalysisApp(QMainWindow):
         """Placeholder for handling results from JS if needed."""
         if result is not None:
             print(f"JS Callback Result: {result}")
-            
+
+    def _get_level_at_point(self, lat, lng, active_siren_id):
+        """
+        Looks up the last Individual-mode calculation's dBA/dBC nearest to
+        (lat, lng) for the given siren (activeSirenId, as tracked in
+        map_logic.js by clicking a siren marker) and pushes the result to
+        the lower-left map readout via updateHoverReadout(). Shows '---'
+        for both values whenever: not in Individual mode, no siren is
+        selected, there's no calculation yet, or the point falls outside
+        that siren's calculated grid (nearest point farther away than
+        ~1.5x the grid spacing).
+        """
+        dBA_str, dBC_str = '---', '---'
+
+        if self.contour_mode == 'individual' and active_siren_id:
+            receivers = self.last_receivers_by_siren.get(active_siren_id)
+            if receivers:
+                lats = np.array([r.lat for r in receivers])
+                lons = np.array([r.lon for r in receivers])
+
+                # Planar approximation (fine at this scale - a few km at
+                # most) - avoids a per-point geodesic loop for what only
+                # needs to find the single nearest grid point.
+                m_per_deg_lat = 111320.0
+                m_per_deg_lon = 111320.0 * np.cos(np.radians(lat))
+                dx = (lons - lng) * m_per_deg_lon
+                dy = (lats - lat) * m_per_deg_lat
+                dist_sq = dx * dx + dy * dy
+                nearest_idx = int(np.argmin(dist_sq))
+                nearest_dist_m = float(np.sqrt(dist_sq[nearest_idx]))
+
+                try:
+                    grid_spacing_m = float(self.grid_spacing_input.text())
+                except ValueError:
+                    grid_spacing_m = 100.0
+
+                if nearest_dist_m <= grid_spacing_m * 1.5:
+                    nearest = receivers[nearest_idx]
+                    if nearest.dBA is not None:
+                        dBA_str = f"{nearest.dBA:.1f}"
+                    if nearest.dBC is not None:
+                        dBC_str = f"{nearest.dBC:.1f}"
+
+        self._call_js_method('updateHoverReadout', dBA_str, dBC_str)
+
     def _clear_all_sirens(self):
         """Instructs JS to clear all sirens and analysis points - used for a
         full scenario reset (New Case, Open Case). Analysis points were
@@ -1577,7 +1623,9 @@ class SirenAnalysisApp(QMainWindow):
         ] or None
 
         # Run calculation with progress dialog (BLOCKS until complete or cancelled)
-        success, self.combined_contour, self.fema_contour, self.study_area, self.last_metadata_file, self.last_receivers = run_siren_calculation_with_progress(
+        (success, self.combined_contour, self.fema_contour, self.study_area,
+         self.last_metadata_file, self.last_receivers,
+         self.last_receivers_by_siren) = run_siren_calculation_with_progress(
             siren_list=self.siren_objects,
             parameters=parameters,
             parent_widget=self,

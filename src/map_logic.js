@@ -111,6 +111,8 @@ let pyqtBridge = null; // Python communication bridge object (QWebChannel)
 let activeSirenId = null; // ID of the currently selected/active siren
 let activeAnalysisPointId = null; // ID of the currently selected/active analysis point
 let pendingMoveMarker = null; // The marker (siren or analysis point) currently in "Move" mode awaiting a drag, or null - see beginPendingMove/cancelPendingMove
+let lastLevelRequestTime = 0; // Throttle state for the hover dBA/dBC readout - see initMap()'s mousemove handler
+const LEVEL_REQUEST_THROTTLE_MS = 150;
 window.gisLayers = {}; // GIS Upload tab's persistent layers: id -> {type:'flat', polygon, infoWindow} or {type:'contour', dataLayers}. Independent of contourLayers/clearContours() below.
 
 // Constants used for siren categorization in the properties dialog
@@ -156,6 +158,21 @@ function initMap() {
         const lat = e.lngLat.lat.toFixed(6);
         const lng = e.lngLat.lng.toFixed(6);
         document.getElementById('coordinates-display').textContent = `Lat: ${lat}, Lng: ${lng}`;
+
+        // Ask Python for the last calculation's dBA/dBC at this point
+        // (lower-left readout) - throttled so a fast mouse doesn't flood
+        // the QWebChannel bridge with a call on every single pixel moved.
+        const now = Date.now();
+        if (pyqtBridge && now - lastLevelRequestTime >= LEVEL_REQUEST_THROTTLE_MS) {
+            lastLevelRequestTime = now;
+            pyqtBridge.requestLevelAtPoint(e.lngLat.lat, e.lngLat.lng, activeSirenId || '');
+        }
+    });
+
+    // Reset the level readout immediately when the cursor leaves the map,
+    // rather than leaving the last hovered value showing.
+    document.getElementById('map').addEventListener('mouseleave', () => {
+        updateHoverReadout('---', '---');
     });
 
     // A click on the map background (not a marker - marker 'click'
@@ -194,6 +211,18 @@ function setBaseMapType(typeId) {
     map.setStyle(styleUrl);
     map.once('styledata', () => { mapStyleLoaded = true; });
     console.log("Base map switched to:", typeId);
+}
+
+/**
+ * Updates the lower-left dBA/dBC readout. Called by Python
+ * (_get_level_at_point) in response to requestLevelAtPoint - dBA/dBC
+ * arrive as already-formatted strings ("62.3" or "---").
+ */
+function updateHoverReadout(dBA, dBC) {
+    const el = document.getElementById('level-display');
+    if (el) {
+        el.textContent = `dBA: ${dBA}, dBC: ${dBC}`;
+    }
 }
 
 /**

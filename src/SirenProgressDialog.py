@@ -32,6 +32,7 @@ class CalculationWorker(QThread):
         self.study_area = None
         self.metadata_file = None
         self.receivers = None
+        self.receivers_by_siren = None
 
     def run(self):
         """Execute the calculation in a separate thread."""
@@ -50,6 +51,8 @@ class CalculationWorker(QThread):
             self.fema_contour = job.fema_contour
             self.metadata_file = job.metadata_file
             self.receivers = job.receivers
+            # Only set by _execute_individual() - empty for combined/none modes.
+            self.receivers_by_siren = getattr(job, 'receivers_by_siren', {})
 
             self.progress_signals.calculation_complete.emit(True, "")
 
@@ -95,6 +98,7 @@ class SirenProgressDialog(QDialog):
         self.study_area = None
         self.metadata_file = None
         self.receivers = None
+        self.receivers_by_siren = None
 
         self.setWindowTitle("Calculating Siren Contours")
         self.setModal(True)
@@ -198,6 +202,7 @@ class SirenProgressDialog(QDialog):
         self.study_area = self.worker.study_area
         self.metadata_file = self.worker.metadata_file
         self.receivers = self.worker.receivers
+        self.receivers_by_siren = self.worker.receivers_by_siren
 
         if success:
             self.siren_label.setText("Calculation complete!")
@@ -249,10 +254,10 @@ class SirenProgressDialog(QDialog):
         Return the calculation result.
 
         Returns:
-            tuple: (success, combined_contour, fema_contour, study_area, metadata_file, receivers)
+            tuple: (success, combined_contour, fema_contour, study_area, metadata_file, receivers, receivers_by_siren)
         """
         return (self.calculation_successful, self.combined_contour, self.fema_contour,
-                self.study_area, self.metadata_file, self.receivers)
+                self.study_area, self.metadata_file, self.receivers, self.receivers_by_siren)
 
 
 # -----------------------------------------------------------------------------
@@ -272,7 +277,10 @@ def run_siren_calculation_with_progress(siren_list, parameters, parent_widget=No
             CalculationJob.execute()'s docstring for the exact shape.
 
     Returns:
-        tuple: (success, combined_contour, fema_contour, study_area, metadata_file, receivers)
+        tuple: (success, combined_contour, fema_contour, study_area, metadata_file, receivers, receivers_by_siren)
+        receivers_by_siren: dict of siren.id -> that siren's own grid+validation+
+            user Receivers, only populated in Individual mode (empty dict
+            otherwise) - see CalculationJob._execute_individual().
     """
     dialog = SirenProgressDialog(siren_list, parameters, parent_widget, user_locations)
     dialog.exec()

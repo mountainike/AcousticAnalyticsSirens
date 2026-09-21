@@ -28,6 +28,11 @@ class WebChannelBridge(QObject):
         """Receives status messages from JavaScript."""
         self.main_window.update_status(message)
 
+    @pyqtSlot(float, float, str)
+    def requestLevelAtPoint(self, lat, lng, active_siren_id):
+        """Called (throttled in JS) as the mouse moves over the map, to look up the last calculation's dBA/dBC at that point for the given active siren."""
+        self.main_window._get_level_at_point(lat, lng, active_siren_id)
+
     @pyqtSlot()
     def mapReady(self):
         """Called by JavaScript when the map and bridge are fully loaded."""
