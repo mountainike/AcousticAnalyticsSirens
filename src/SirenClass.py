@@ -509,16 +509,14 @@ def interpolate_directivity(directivity_table: np.ndarray, directivity_angles: n
     (not necessarily evenly-spaced) angle columns, and degrades to a
     single flat spectrum if directivity_angles has only one entry.
 
-    -999 ("not measured", same sentinel as the flat-spectrum format) is
-    never blended arithmetically with a real dB value - averaging e.g.
-    121 and -999 would produce a physically meaningless -439. Whenever
-    either bracketing angle for a given band is -999, that band snaps
-    to whichever bracketing angle is nearer instead of interpolating
-    (still not a real measurement, but at least one of the two actual
-    data points rather than an invented blend). A sparse table - real
-    data at only a few angles, -999 everywhere else - therefore reads
-    as a series of sharp-edged steps, not a smooth curve; give it more
-    measured angles if a gradual falloff is what the data should show.
+    -999 ("not measured"/no sound, same sentinel as the flat-spectrum
+    format) is blended like any other value - e.g. interpolating halfway
+    between a real 121 and -999 gives -439, which reads as an oddly
+    large number but is intentional, not a bug: -999 represents an
+    absence of sound at that angle, so interpolating toward it is a
+    legitimate (if steep) rolloff, and it's already far enough below
+    any real threshold that it plays no further part in a contour either
+    way (see Bruce, 2026-09-22).
 
     Args:
         directivity_table: shape (n_freq, n_angles) - siren.directivity_table
@@ -555,10 +553,6 @@ def interpolate_directivity(directivity_table: np.ndarray, directivity_angles: n
     lo_vals = ext_table[:, idx_lo]  # (n_freq, n_receivers)
     hi_vals = ext_table[:, idx_hi]  # (n_freq, n_receivers)
 
-    SENTINEL = -999.0
-    either_sentinel = (lo_vals == SENTINEL) | (hi_vals == SENTINEL)
-    nearest = np.where(weight_hi < 0.5, lo_vals, hi_vals)
-    smooth = lo_vals * (1.0 - weight_hi) + hi_vals * weight_hi
-    interpolated = np.where(either_sentinel, nearest, smooth)  # (n_freq, n_receivers)
+    interpolated = lo_vals * (1.0 - weight_hi) + hi_vals * weight_hi  # (n_freq, n_receivers)
     return interpolated.T  # (n_receivers, n_freq)
     
