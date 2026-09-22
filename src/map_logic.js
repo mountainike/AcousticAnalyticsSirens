@@ -747,7 +747,7 @@ function handleContextMenuAction(action, lat, lng, markerId) {
  * @param {number} height - Optional height in feet (for CSV import)
  * @param {string} sirenType - Optional siren type (for CSV import)
  */
-function addSiren(lat, lng, name = null, height = null, sirenType = null) {
+function addSiren(lat, lng, name = null, height = null, sirenType = null, facingDeg = null) {
     if (!map) return;
 
     // 1. Create a unique ID and default data structure
@@ -758,7 +758,11 @@ function addSiren(lat, lng, name = null, height = null, sirenType = null) {
         lat: lat,
         lng: lng,
         height: height || 50.0,
-        sirenType: sirenType || SIREN_TYPES[0]
+        sirenType: sirenType || SIREN_TYPES[0],
+        // Compass bearing the type's directivity 0-degree angle points to -
+        // only meaningful for directional siren types (see
+        // SirenDetailsEditor in app.py); null for omnidirectional ones.
+        facingDeg: facingDeg
     };
 
     // 2. Create custom marker content
@@ -1515,7 +1519,7 @@ function importSirensFromCSV(jsonSirenList) {
 
         sirenList.forEach(siren => {
             // Note: The CSV headers are mapped to the sirenData properties in Python
-            addSiren(siren.lat, siren.lng, siren.name, siren.height, siren.sirenType);
+            addSiren(siren.lat, siren.lng, siren.name, siren.height, siren.sirenType, siren.facingDeg);
             console.log('trying to add a siren')
             // Extend the bounds to include this new siren's location
             bounds.extend([siren.lng, siren.lat]);

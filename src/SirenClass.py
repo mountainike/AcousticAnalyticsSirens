@@ -22,16 +22,17 @@ class Siren:
     - Optimized for high-performance acoustic calculations
     """
     
-    def __init__(self, 
-                 name: str, 
-                 lat: float, 
-                 lng: float, 
-                 height_ft: float, 
+    def __init__(self,
+                 name: str,
+                 lat: float,
+                 lng: float,
+                 height_ft: float,
                  source_level_file: str,
                  siren_type: str,
                  num_samples: int = 100,
-                 siren_id: Optional[str] = None):
-        
+                 siren_id: Optional[str] = None,
+                 facing_deg: Optional[float] = None):
+
         # --- Core Data (Received from the GUI/CSV) ---
         self.id: str = siren_id if siren_id else str(uuid.uuid4())
         self.name: str = name
@@ -40,14 +41,24 @@ class Siren:
         self.height_ft: float = height_ft
         self.height_m: float = height_ft * 0.3048  # Convert to meters
         self.siren_type: str = siren_type
-        
+
+        # Compass bearing (0-360, meteorological convention) that this
+        # instance's 0-degree directivity angle actually points to on the
+        # map. Only meaningful when this siren's type has a directivity
+        # table (self.is_directional, set by _load_source_levels below) -
+        # None/unused for omnidirectional types, where every angle is the
+        # same anyway.
+        self.facing_deg: Optional[float] = facing_deg
+
         # Configuration for line sampling (set globally from app.py)
         self.NUM_SAMPLES: int = num_samples
-        
+
         # Core property for analysis: Link to the source sound file/characteristics
         self.source_level_file: str = source_level_file
-        
-        # Load source levels from file into dictionary
+
+        # Load source levels from file into dictionary. Also sets
+        # self.is_directional / self.directivity_angles / self.directivity_table
+        # as a side effect - see the method's docstring.
         self.source_levels = self._load_source_levels(source_level_file)
 
         # Identify active frequency bands (not -999 dB)
@@ -107,8 +118,9 @@ class Siren:
             'height_ft': self.height_ft,
             'siren_type': self.siren_type,
             'source_level_file': self.source_level_file,
+            'facing_deg': self.facing_deg,
         }
-        
+
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Siren':
         """Creates a Siren instance from a dictionary (e.g., received from JavaScript)."""
@@ -120,7 +132,8 @@ class Siren:
             siren_type=data.get('sirenType', 'Type A'),
             source_level_file=data.get('source_level_file', 'default.csv'),
             num_samples=data.get('num_samples', 100),  # Default to 100 if not provided
-            siren_id=data.get('id')
+            siren_id=data.get('id'),
+            facing_deg=data.get('facing_deg', data.get('facingDeg'))
         )
         
     def generate_unique_filename(self,
@@ -177,6 +190,10 @@ class Siren:
             f"height:{self.height_ft:.1f}",
             f"type:{self.siren_type}",
         ]
+        # Facing direction only matters for directional siren types, but
+        # including it unconditionally is simplest and harmless (None for
+        # omnidirectional types, same for every siren of that type either way).
+        identifier_parts.append(f"facing:{self.facing_deg}")
         
         # Add calculation parameters if provided
         if grid_spacing_m is not None:
@@ -211,78 +228,148 @@ class Siren:
     
     def _load_source_levels(self, source_level_file: str) -> np.ndarray:
             """
-            Loads source level data from a CSV file and returns a 2D numpy array.
-            
-            New format (as of 2026):
+            Loads source level data from a CSV file and returns a 2D numpy
+            array - the on-axis (0-degree) spectrum, for backward
+            compatibility with every existing consumer that expects one
+            flat spectrum per siren.
+
+            Two formats are auto-detected from row 2's shape (see
+            siren_type_loader.py's module docstring for the full spec):
+
+            - Omnidirectional:
                 Row 1: Name:,<siren_name>
-                Row 2: Freq,Level (header)
+                Row 2: Freq,Level
                 Row 3+: <frequency>,<level> pairs
-            
+
+            - Directional (a horizontal polar pattern):
+                Row 1: Name:,<siren_name>
+                Row 2: Freq,<angle_1>,<angle_2>,...  (degrees, 0 = the
+                    horn's own boresight/front)
+                Row 3+: <frequency>,<level at angle_1>,<level at angle_2>,...
+                    (absolute dB at 100 ft, same -999 sentinel as above)
+                As a side effect, sets self.is_directional=True and
+                self.directivity_angles/self.directivity_table to the full
+                table - this file becomes the single source of truth for
+                this type's on-axis spectrum too (no separate
+                omnidirectional file needed once a type has a directivity
+                table); the returned array uses whichever angle is closest
+                to 0 degrees as "on-axis".
+
             Args:
                 source_level_file: Path to the CSV file containing source levels.
-            
+
             Returns:
                 2D numpy array of shape [2, nfreq] where:
                     array[0, :] = frequencies (Hz) as floats
-                    array[1, :] = sound levels (dB) as floats
-            
+                    array[1, :] = on-axis sound levels (dB) as floats
+
             Raises:
                 FileNotFoundError: If the source level file doesn't exist
                 ValueError: If the CSV file format is invalid
             """
             import csv
-            
+
+            # Reset directivity state - reloading (e.g. after a type
+            # change) must not leave a stale table from a previous type.
+            self.is_directional = False
+            self.directivity_angles = None
+            self.directivity_table = None
+
             try:
-                with open(source_level_file, 'r') as f:
+                with open(source_level_file, 'r', newline='') as f:
                     reader = csv.reader(f)
                     rows = list(reader)
-                    
+
                     if len(rows) < 3:
                         raise ValueError(f"Source level file must have at least 3 rows (name, header, data), found {len(rows)}")
-                    
+
                     # Check for new format (Row 1 starts with "Name:")
                     if rows[0][0].strip().startswith('Name:'):
                         # New format
                         siren_name_from_file = rows[0][1].strip() if len(rows[0]) > 1 else "Unknown"
-                        
+
                         # Verify header row
-                        if not (rows[1][0].strip().lower() in ['freq', 'frequency'] and 
-                                rows[1][1].strip().lower() == 'level'):
-                            raise ValueError(f"Invalid header row. Expected 'Freq,Level', found '{rows[1][0]},{rows[1][1]}'")
-                        
-                        # Parse data rows (skip first 2 rows)
-                        frequencies = []
-                        levels = []
-                        
-                        for row in rows[2:]:
-                            if len(row) >= 2 and row[0].strip():  # Skip empty rows
+                        header_row = rows[1]
+                        if not (header_row and header_row[0].strip().lower() in ('freq', 'frequency')):
+                            raise ValueError(f"Invalid header row. Expected to start with 'Freq', found '{header_row[0] if header_row else ''}'")
+
+                        # Trailing empty cells are common in Excel-exported CSVs.
+                        header_rest = [c for c in header_row[1:] if c.strip() != '']
+                        is_directional = not (len(header_rest) == 1 and header_rest[0].strip().lower() == 'level')
+
+                        if is_directional:
+                            angles = np.array([float(c.strip()) for c in header_rest], dtype=float)
+                            frequencies = []
+                            table_rows = []
+
+                            for row in rows[2:]:
+                                if not row or not row[0].strip():
+                                    continue
                                 try:
                                     freq = float(row[0].strip())
-                                    level = float(row[1].strip())
-                                    frequencies.append(freq)
-                                    levels.append(level)
                                 except ValueError:
-                                    # Skip rows that can't be parsed
                                     continue
-                        
-                        if len(frequencies) == 0:
-                            raise ValueError("No valid frequency/level data found in file")
-                        
-                        frequencies = np.array(frequencies, dtype=float)
-                        levels = np.array(levels, dtype=float)
-                        
-                        print(f"Loaded source levels for '{siren_name_from_file}': {len(frequencies)} frequency bands")
-                    
+                                values = []
+                                for a_idx in range(len(angles)):
+                                    cell_idx = 1 + a_idx
+                                    cell = row[cell_idx] if len(row) > cell_idx else ''
+                                    try:
+                                        values.append(float(cell.strip()))
+                                    except ValueError:
+                                        values.append(-999.0)
+                                frequencies.append(freq)
+                                table_rows.append(values)
+
+                            if len(frequencies) == 0:
+                                raise ValueError("No valid frequency rows found in directional source level file")
+
+                            frequencies = np.array(frequencies, dtype=float)
+                            table = np.array(table_rows, dtype=float)  # shape (n_freq, n_angles)
+
+                            self.is_directional = True
+                            self.directivity_angles = angles
+                            self.directivity_table = table
+
+                            zero_idx = int(np.argmin(np.abs(angles)))
+                            levels = table[:, zero_idx]
+
+                            print(f"Loaded directional source levels for '{siren_name_from_file}': "
+                                  f"{len(frequencies)} frequency bands x {len(angles)} angles "
+                                  f"(on-axis = {angles[zero_idx]:g} deg)")
+                        else:
+                            # Parse data rows (skip first 2 rows)
+                            frequencies = []
+                            levels = []
+
+                            for row in rows[2:]:
+                                if len(row) >= 2 and row[0].strip():  # Skip empty rows
+                                    try:
+                                        freq = float(row[0].strip())
+                                        level = float(row[1].strip())
+                                        frequencies.append(freq)
+                                        levels.append(level)
+                                    except ValueError:
+                                        # Skip rows that can't be parsed
+                                        continue
+
+                            if len(frequencies) == 0:
+                                raise ValueError("No valid frequency/level data found in file")
+
+                            frequencies = np.array(frequencies, dtype=float)
+                            levels = np.array(levels, dtype=float)
+
+                            print(f"Loaded source levels for '{siren_name_from_file}': {len(frequencies)} frequency bands")
+
                     else:
                         # Old format (2 rows: frequencies, levels)
                         if len(rows) != 2:
                             raise ValueError(f"Old format source level file must have exactly 2 rows, found {len(rows)}")
-                        
+
                         frequencies = np.array([float(val) for val in rows[0]], dtype=float)
                         levels = np.array([float(val) for val in rows[1]], dtype=float)
-                        
+
                         print(f"Loaded source levels (old format): {len(frequencies)} frequency bands")
-                    
+
                     if len(frequencies) != len(levels):
                         raise ValueError(f"Mismatch between frequencies ({len(frequencies)}) and levels ({len(levels)})")
                     

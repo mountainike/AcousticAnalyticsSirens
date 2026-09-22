@@ -51,9 +51,13 @@ class SirenDetailsEditor(QWidget):
     # Signal to notify the main app when the user saves changes
     properties_saved = pyqtSignal(str) 
 
-    def __init__(self, parent=None, siren_types=None):
+    def __init__(self, parent=None, siren_types=None, directional_types=None):
         super().__init__(parent)
         self.siren_types = siren_types or []
+        # name -> bool, which siren types have a directivity table (see
+        # siren_type_loader.py) - gates whether the Direction field below
+        # is meaningful for the currently selected type.
+        self.directional_types = directional_types or {}
         self.active_siren_data = None
         self.setup_ui()
         self.setDisabled(True) # Start disabled until a siren is selected
@@ -89,7 +93,23 @@ class SirenDetailsEditor(QWidget):
         # 5. Siren Type (Dropdown)
         self.type_combo = QComboBox()
         self.type_combo.addItems(self.siren_types)
+        self.type_combo.currentTextChanged.connect(self._update_direction_enabled_state)
         form_layout.addRow("Type:", self.type_combo)
+
+        # 5b. Direction (compass bearing the type's 0-degree directivity
+        # angle points to) - only meaningful for directional siren types;
+        # greyed out for omnidirectional ones, where every angle is the same.
+        self.direction_input = QDoubleSpinBox()
+        self.direction_input.setRange(0, 360)
+        self.direction_input.setDecimals(0)
+        self.direction_input.setSuffix(" deg")
+        self.direction_input.setToolTip(
+            "Compass bearing (0 = North, clockwise) that this siren's "
+            "directivity pattern's 0-degree angle (the horn's own "
+            "boresight/front) points to. Only applies to directional "
+            "siren types."
+        )
+        form_layout.addRow("Direction:", self.direction_input)
 
         # 6. Button Layout
         button_container = QWidget()
@@ -112,20 +132,28 @@ class SirenDetailsEditor(QWidget):
     def load_siren_data(self, siren_data: dict):
         """Loads data from a siren dictionary into the editor fields."""
         self.active_siren_data = siren_data
-        
+
         self.name_input.setText(siren_data.get('name', ''))
         self.lat_input.setText(f"{siren_data.get('lat', 0.0):.6f}")
         self.lng_input.setText(f"{siren_data.get('lng', 0.0):.6f}")
-        
+
         # Convert internal height (feet) to display height (feet)
         current_height_ft = siren_data.get('height', 50.0)
         self.height_input.setValue(int(round(current_height_ft)))
-        
+
         # Set siren type dropdown
         current_type = siren_data.get('sirenType', self.siren_types[0])
         self.type_combo.setCurrentText(current_type)
-        
+
+        self.direction_input.setValue(float(siren_data.get('facingDeg') or 0.0))
+        self._update_direction_enabled_state()
+
         self.setDisabled(False)
+
+    def _update_direction_enabled_state(self):
+        """Greys out the Direction field unless the currently selected type has a directivity table."""
+        is_directional = self.directional_types.get(self.type_combo.currentText(), False)
+        self.direction_input.setEnabled(is_directional)
 
     def _emit_save_data(self):
         """Gathers edited data and emits a signal for the main app to send to JS."""
@@ -159,6 +187,7 @@ class SirenDetailsEditor(QWidget):
         updated_data['lng'] = new_lng
         updated_data['sirenType'] = self.type_combo.currentText()
         updated_data['height'] = self.height_input.value() # Stored in feet
+        updated_data['facingDeg'] = self.direction_input.value() if self.direction_input.isEnabled() else None
         
         # 2. Emit the updated data as a JSON string
         self.properties_saved.emit(json.dumps(updated_data))
@@ -259,7 +288,7 @@ class SirenAnalysisApp(QMainWindow):
         self.contour_levels_colors = list(ContourColorScale.TRAFFIC_LIGHT)  # [(level, hex_color), ...]
 
         # Load the available sirens from the appropriate folder
-        self.SIREN_TYPES, self.SIREN_TYPE_FILES = load_siren_types_from_folder()
+        self.SIREN_TYPES, self.SIREN_TYPE_FILES, self.SIREN_TYPE_DIRECTIONAL = load_siren_types_from_folder()
 
         # Initialize the smart CSV importer
         self.csv_importer = SmartCSVImporter(self)
@@ -514,7 +543,7 @@ class SirenAnalysisApp(QMainWindow):
         siren_layout = QVBoxLayout(siren_tab)
         
         # NEW: Persistent Details Editor at the TOP
-        self.details_editor = SirenDetailsEditor(siren_types=self.SIREN_TYPES)
+        self.details_editor = SirenDetailsEditor(siren_types=self.SIREN_TYPES, directional_types=self.SIREN_TYPE_DIRECTIONAL)
         siren_layout.addWidget(self.details_editor)
         
         # Siren count label
@@ -1054,7 +1083,8 @@ class SirenAnalysisApp(QMainWindow):
             siren.lng = updated_data.get('lng', siren.lng)
             siren.height_ft = updated_data.get('height', siren.height_ft)
             siren.siren_type = updated_data.get('sirenType', siren.siren_type)
-            
+            siren.facing_deg = updated_data.get('facingDeg', siren.facing_deg)
+
             # Update source level file if siren type changed
             siren.source_level_file = self.SIREN_TYPE_FILES.get(siren.siren_type, 'default.csv')
             siren.source_levels = siren._load_source_levels(siren.source_level_file)
@@ -1260,7 +1290,8 @@ class SirenAnalysisApp(QMainWindow):
                     source_level_file=source_file,
                     siren_type=csv_type,
                     num_samples=NUM_SAMPLES,
-                    siren_id=siren_id
+                    siren_id=siren_id,
+                    facing_deg=siren_dict.get('facingDeg')
                 )
                 print(f"  Created siren with source_level_file: '{new_siren.source_level_file}'")
                 print(f"="*50)
@@ -1274,6 +1305,7 @@ class SirenAnalysisApp(QMainWindow):
                 existing_siren.lng = siren_dict.get('lng', existing_siren.lng)
                 existing_siren.height_ft = siren_dict.get('height', existing_siren.height_ft)
                 existing_siren.siren_type = siren_dict.get('sirenType', existing_siren.siren_type)
+                existing_siren.facing_deg = siren_dict.get('facingDeg', existing_siren.facing_deg)
                 existing_siren.source_level_file = self.SIREN_TYPE_FILES.get(existing_siren.siren_type, 'default.csv')
         
         # Remove Siren objects that no longer exist in JS
@@ -3065,6 +3097,7 @@ class SirenAnalysisApp(QMainWindow):
                 "lng": siren.lng,
                 "height": siren.height_ft,
                 "sirenType": siren.siren_type,
+                "facingDeg": siren.facing_deg,
                 "contour_file_path": siren.contour_file_path if hasattr(siren, 'contour_file_path') else None
             }
             sirens_list.append(siren_dict)
