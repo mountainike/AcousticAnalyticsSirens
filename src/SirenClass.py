@@ -491,5 +491,59 @@ class Siren:
         """
         if self.source_level_dBA is None:
             raise ValueError(f"Source level dBA not calculated for siren '{self.name}'")
-        return self.source_level_dBA    
+        return self.source_level_dBA
+
+
+def interpolate_directivity(directivity_table: np.ndarray, directivity_angles: np.ndarray,
+                             query_angles_deg: np.ndarray) -> np.ndarray:
+    """
+    Interpolates a siren's directivity table to get a per-receiver source
+    spectrum, given each receiver's angle relative to the siren's facing
+    direction (0 deg = on-axis/boresight, matching directivity_angles'
+    own convention - see siren_type_loader.py's module docstring).
+
+    Linear interpolation between the two angle columns bracketing each
+    query angle, wrapping circularly (350 -> 0 is adjacent, not a jump)
+    so a query angle can be any real number and doesn't need to fall
+    within directivity_angles' own min/max. Handles arbitrarily spaced
+    (not necessarily evenly-spaced) angle columns, and degrades to a
+    single flat spectrum if directivity_angles has only one entry.
+
+    Args:
+        directivity_table: shape (n_freq, n_angles) - siren.directivity_table
+        directivity_angles: shape (n_angles,), sorted ascending, degrees -
+            siren.directivity_angles
+        query_angles_deg: shape (n_receivers,) - each receiver's angle
+            relative to the siren's facing direction, any real number
+            (e.g. paths.bearing_deg - siren.facing_deg)
+
+    Returns:
+        np.ndarray: shape (n_receivers, n_freq) - interpolated spectrum per receiver
+    """
+    span = 360.0
+    base = directivity_angles[0]
+
+    # Wrap every query angle into [base, base + 360) so it always falls
+    # within the extended angle axis below, regardless of input range.
+    wrapped_query = ((query_angles_deg - base) % span) + base
+
+    # Append the first angle/column again at +360 degrees so the table
+    # wraps continuously (e.g. interpolating between 350 and 0/360).
+    ext_angles = np.concatenate([directivity_angles, [base + span]])
+    ext_table = np.concatenate([directivity_table, directivity_table[:, :1]], axis=1)
+
+    idx_hi = np.searchsorted(ext_angles, wrapped_query, side='right')
+    idx_hi = np.clip(idx_hi, 1, len(ext_angles) - 1)
+    idx_lo = idx_hi - 1
+
+    lo_angle = ext_angles[idx_lo]
+    hi_angle = ext_angles[idx_hi]
+    span_between = np.where(hi_angle > lo_angle, hi_angle - lo_angle, 1.0)
+    weight_hi = np.clip((wrapped_query - lo_angle) / span_between, 0.0, 1.0)
+
+    lo_vals = ext_table[:, idx_lo]  # (n_freq, n_receivers)
+    hi_vals = ext_table[:, idx_hi]  # (n_freq, n_receivers)
+
+    interpolated = lo_vals * (1.0 - weight_hi) + hi_vals * weight_hi  # (n_freq, n_receivers)
+    return interpolated.T  # (n_receivers, n_freq)    
     

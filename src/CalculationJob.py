@@ -23,6 +23,7 @@ from geopy.point import Point
 
 from Receiver import Receiver
 from ReceiverGrid import polar_grid, rectangular_grid
+from SirenClass import interpolate_directivity
 from PropagationPaths import PropagationPaths
 from UniversalAttenuation import calculate_universal_attenuations
 import ISO9613
@@ -1007,9 +1008,23 @@ class CalculationJob:
             # 4. Total attenuation
             A_total = Adiv + Aatm + Agr + Ascreen + Amisc
 
-        # 5. Received levels
-        source_spectrum = siren.source_levels[1, :]
-        received_levels = source_spectrum[np.newaxis, :] - A_total
+        # 5. Received levels. Directional sirens (siren.is_directional,
+        # with a facing_deg set) get their own source spectrum per
+        # receiver, interpolated from the directivity table by each
+        # receiver's angle relative to the siren's facing direction
+        # (paths.bearing_deg, already computed above, minus facing_deg).
+        # Omnidirectional sirens, and directional ones with no facing_deg
+        # recorded yet, fall back to broadcasting the single on-axis
+        # spectrum to every receiver, same as before.
+        if siren.is_directional and siren.facing_deg is not None:
+            relative_angles = (paths.bearing_deg - siren.facing_deg) % 360.0
+            source_spectrum_per_receiver = interpolate_directivity(
+                siren.directivity_table, siren.directivity_angles, relative_angles
+            )
+            received_levels = source_spectrum_per_receiver - A_total
+        else:
+            source_spectrum = siren.source_levels[1, :]
+            received_levels = source_spectrum[np.newaxis, :] - A_total
 
         # 6. Pre-calculate meteorological correction (vectorized).
         # This is an ISO 9613-2-specific long-term correction - skip it for
