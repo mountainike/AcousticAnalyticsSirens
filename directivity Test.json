@@ -1,0 +1,71 @@
+{
+  "version": "1.0",
+  "case_name": "directivity Test",
+  "sirens": [
+    {
+      "id": "1ba2ff60-173b-45c9-ac56-eb214e3b2f1b",
+      "name": "New Siren 1",
+      "lat": 35.609948,
+      "lng": -82.549129,
+      "height": 50,
+      "sirenType": "Beam",
+      "facingDeg": 0,
+      "contour_file_path": null
+    },
+    {
+      "id": "3a9ac452-af15-4727-bd48-b0621d0e3a85",
+      "name": "New Siren 2",
+      "lat": 35.607576,
+      "lng": -82.549644,
+      "height": 50,
+      "sirenType": "Beam",
+      "facingDeg": 90,
+      "contour_file_path": null
+    },
+    {
+      "id": "c40a8eeb-a2a1-4d33-9775-65b3e9d9d433",
+      "name": "New Siren 3",
+      "lat": 35.604924,
+      "lng": -82.549987,
+      "height": 50,
+      "sirenType": "Beam",
+      "facingDeg": 180,
+      "contour_file_path": null
+    },
+    {
+      "id": "d903dd94-ef12-49ee-b151-88361d620e74",
+      "name": "New Siren 4",
+      "lat": 35.603528,
+      "lng": -82.550159,
+      "height": 50,
+      "sirenType": "Beam",
+      "facingDeg": 270,
+      "contour_file_path": null
+    }
+  ],
+  "parameters": {
+    "grid_spacing_m": 100.0,
+    "grid_height_m": 1.4,
+    "calc_distance_m": 5000.0,
+    "smallest_feature_acres": 7.0,
+    "temperature_c": 20.0,
+    "relative_humidity_pct": 50.0,
+    "atm_pressure_kpa": 101.325,
+    "meteorological_factor": 3.0,
+    "acoustic_model": "ISO9613",
+    "iso9613_version": "1996",
+    "foliage_enabled": false,
+    "foliage_threshold_pct": 70,
+    "foliage_method": "simplified",
+    "foliage_normal_threshold_pct": 80,
+    "foliage_dense_threshold_pct": 90,
+    "wind_speed_ms": 0.0,
+    "wind_from_deg": 0.0,
+    "nord2000_dtdz_c_per_1000m": 0.0,
+    "nord2000_z0_m": 0.1,
+    "nord2000_cv2": 0.12,
+    "nord2000_ct2": 0.008,
+    "contour_mode": "individual",
+    "active_impedance_preset": "recommended"
+  }
+}

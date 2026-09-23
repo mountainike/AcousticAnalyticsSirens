@@ -79,46 +79,12 @@ function createContourControlDialog() {
         flex-grow: 1;
     `;
     
-    // Create footer with export button
-    const footer = document.createElement('div');
-    footer.style.cssText = `
-        padding: 10px;
-        border-top: 1px solid #ddd;
-        background: #f9f9f9;
-    `;
-
-    const exportBtn = document.createElement('button');
-    exportBtn.textContent = 'Export Contours';
-    exportBtn.style.cssText = `
-        width: 100%;
-        padding: 8px;
-        background: #4A90E2;
-        color: white;
-        border: none;
-        border-radius: 4px;
-        cursor: pointer;
-        font-weight: bold;
-    `;
-
-    exportBtn.addEventListener('click', function() {
-        // Call Python to open save dialog
-        pyqtBridge.exportContours();
-    });
-
-    exportBtn.addEventListener('mouseenter', function() {
-        this.style.background = '#357ABD';
-    });
-
-    exportBtn.addEventListener('mouseleave', function() {
-        this.style.background = '#4A90E2';
-    });
-
-    footer.appendChild(exportBtn);
-
-    // Assemble dialog
+    // Assemble dialog. Export moved to a real "Export..." button on the
+    // Layers dock (app.py's _build_layers_panel) - it now operates on
+    // whatever's actually in the Layers list (self.gis_layers) rather
+    // than the live/unsaved calculation, so it no longer belongs here.
     contourControlDialog.appendChild(header);
     contourControlDialog.appendChild(content);
-    contourControlDialog.appendChild(footer);    
     document.body.appendChild(contourControlDialog);
     
     // Make dialog draggable

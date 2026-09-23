@@ -7,7 +7,6 @@ import pandas as pd
 import geopandas as gpd
 import zipfile
 import re
-import shutil
 from datetime import datetime
 from shapely.ops import unary_union
 from csv_importer import SmartCSVImporter
@@ -918,20 +917,25 @@ class SirenAnalysisApp(QMainWindow):
         
         button_container.addStretch()
         fema_layout.addLayout(button_container)
-        
-        # Export FEMA Data button (centered and initially disabled)
-        export_button_container = QHBoxLayout()
-        export_button_container.addStretch()
-        
-        self.fema_export_button = QPushButton("Export FEMA Data")
-        self.fema_export_button.setEnabled(False)  # Initially disabled until analysis is run
-        self.fema_export_button.setStyleSheet("padding: 10px;")
-        self.fema_export_button.clicked.connect(self._export_fema_data)
-        export_button_container.addWidget(self.fema_export_button)
-        
-        export_button_container.addStretch()
-        fema_layout.addLayout(export_button_container)
-        
+
+        # Store FEMA Layer button - wraps the compliant/non-compliant
+        # results as persistent GISLayers (Layers dock), same "Store
+        # Current Result -> later Export" pattern siren contours already
+        # use. Complements, doesn't replace, the direct "Export FEMA
+        # Data" button below (which copies files straight to disk with
+        # no Layers-tab involvement at all).
+        store_button_container = QHBoxLayout()
+        store_button_container.addStretch()
+
+        self.fema_store_button = QPushButton("Store FEMA Layer")
+        self.fema_store_button.setEnabled(False)  # Initially disabled until analysis is run
+        self.fema_store_button.setStyleSheet("padding: 10px;")
+        self.fema_store_button.clicked.connect(self._store_fema_layer)
+        store_button_container.addWidget(self.fema_store_button)
+
+        store_button_container.addStretch()
+        fema_layout.addLayout(store_button_container)
+
         # Show/Hide FEMA overlay checkbox
         self.fema_overlay_checkbox = QCheckBox("Show FEMA Compliance Overlay")
         self.fema_overlay_checkbox.setChecked(True)
@@ -994,6 +998,15 @@ class SirenAnalysisApp(QMainWindow):
         self.gis_store_button = QPushButton("Store Current Result")
         self.gis_store_button.clicked.connect(self._store_current_contour)
         gis_button_row.addWidget(self.gis_store_button)
+
+        self.gis_export_button = QPushButton("Export...")
+        self.gis_export_button.setToolTip(
+            "Export one or more layers from the list below to Shapefile, "
+            "GeoJSON, or KMZ. Store or import a layer first - this exports "
+            "whatever's already in the list, not the live/unsaved result."
+        )
+        self.gis_export_button.clicked.connect(self._export_contours_dialog)
+        gis_button_row.addWidget(self.gis_export_button)
         gis_layout.addLayout(gis_button_row)
 
         self.gis_ab_mode_checkbox = QCheckBox("A/B Compare Mode (show only one layer at a time)")
@@ -1203,7 +1216,16 @@ class SirenAnalysisApp(QMainWindow):
         New Case cleared sirens but left analysis points behind."""
         self._call_js_method("clearAllMarkers")
         self._call_js_method("clearAllAnalysisPoints")
-        
+
+    def _clear_gis_layers(self):
+        """Removes every stored/imported GIS layer from the map and the
+        Layers list - used for a full scenario reset (New Case, Open Case),
+        same as _clear_all_sirens above."""
+        for layer in self.gis_layers:
+            self._call_js_method('removeGISLayer', layer.id)
+        self.gis_layers = []
+        self._refresh_gis_layer_list()
+
     def _show_siren_properties_dialog(self, siren_data_json):
         """Loads data into the persistent editor (replaces the old modal dialog)."""
         try:
@@ -1832,17 +1854,24 @@ class SirenAnalysisApp(QMainWindow):
                 )
 
     def _export_contours_dialog(self):
-        """Opens a QGIS-style export dialog for contour/siren layers."""
-        if not self.siren_objects:
-            QMessageBox.warning(self, "No Contours", "No contours available to export.")
+        """
+        Opens a QGIS-style export dialog for layers currently in the
+        Layers tab (self.gis_layers), plus siren locations if any sirens
+        exist. Export deliberately works off whatever's already stored/
+        imported there, not the live/unsaved calculation - store or
+        import a layer first (see _build_layers_panel's Export... button).
+        """
+        if not self.gis_layers and not self.siren_objects:
+            QMessageBox.warning(
+                self, "Nothing to Export",
+                "No layers to export. Store a result or import a GIS layer "
+                "in the Layers tab first."
+            )
             return
 
         candidates = self._build_export_candidates()
         if not candidates:
-            QMessageBox.warning(
-                self, "No Contours",
-                "No contour files were found to export. Run a calculation first."
-            )
+            QMessageBox.warning(self, "Nothing to Export", "No exportable layers found.")
             return
 
         dialog = ExportContoursDialog(self, candidates)
@@ -1854,51 +1883,36 @@ class SirenAnalysisApp(QMainWindow):
 
     def _build_export_candidates(self):
         """
-        Builds the list of exportable layers for the current state - one
-        entry per siren contour that actually resolves to an existing file,
-        one for the combined contour if present, and one for siren locations
-        (always available if any sirens exist, since it's built live rather
-        than read from a file).
+        Builds the list of exportable layers: one entry per layer
+        currently in the Layers tab (self.gis_layers), plus one for siren
+        locations (built live rather than read from a file, unrelated to
+        the Layers tab). Which export path a layer takes is decided by
+        whether it's file-backed (geojson_path set - every 'contour' layer,
+        plus a file-backed 'flat' layer like a stored FEMA result) or
+        geometry-embedded (a 'flat' layer imported as a single in-memory
+        shape) - not by layer_type, which only controls how it's drawn.
         """
         candidates = []
 
-        if self.contour_mode in ['combined_max', 'combined_sum']:
-            if self.combined_contour and self.combined_contour.exists():
+        for layer in self.gis_layers:
+            if layer.geojson_path:
+                if not os.path.exists(layer.geojson_path):
+                    print(f"⚠️ File not found for layer: {layer.name}")
+                    continue
                 candidates.append({
-                    'key': 'combined',
-                    'label': 'Combined Contour',
-                    'kind': 'combined',
-                    'geojson_path': self.combined_contour.file_path,
+                    'key': f'layer_{layer.id}',
+                    'label': layer.name,
+                    'kind': 'gis_layer_contour',
+                    'geojson_path': layer.geojson_path,
+                    'metadata': layer.metadata,
                 })
-        else:
-            for siren in self.siren_objects:
-                # Check if siren has a contour file path
-                if hasattr(siren, 'contour_file_path') and siren.contour_file_path:
-                    geojson_path = siren.contour_file_path
-                else:
-                    # Try to find the contour file by generating expected filename
-                    base_filename = siren.generate_unique_filename(
-                        grid_spacing_m=float(self.grid_spacing_input.text()),
-                        grid_height_m=float(self.grid_height_input.text()),
-                        calc_distance_m=float(self.calc_distance_input.value()),
-                        temperature_c=float(self.temperature_input.text()),
-                        relative_humidity_pct=float(self.humidity_input.text()),
-                        atm_pressure_kpa=float(self.pressure_input.text()),
-                        meteorological_factor=float(self.C0_input.text()),
-                        smallest_feature_acres=float(self.feature_size_input.text())
-                    )
-                    geojson_path = f"{base_filename}_dbc.geojson"
-
-                if os.path.exists(geojson_path):
-                    candidates.append({
-                        'key': f'siren_{siren.id}',
-                        'label': f'{siren.name} (Contour)',
-                        'kind': 'siren_contour',
-                        'siren': siren,
-                        'geojson_path': geojson_path,
-                    })
-                else:
-                    print(f"⚠️ Contour file not found for siren: {siren.name}")
+            else:
+                candidates.append({
+                    'key': f'layer_{layer.id}',
+                    'label': layer.name,
+                    'kind': 'gis_layer_flat',
+                    'layer': layer,
+                })
 
         if self.siren_objects:
             candidates.append({
@@ -1921,46 +1935,46 @@ class SirenAnalysisApp(QMainWindow):
         candidates_by_key = {c['key']: c for c in candidates}
         selected = [candidates_by_key[k] for k in selected_keys if k in candidates_by_key]
 
-        # Sanitize + dedupe siren contour filenames up front, so two sirens
-        # that differ only in an unsafe character can't collide.
+        # Sanitize + dedupe filenames up front, so two layers that differ
+        # only in an unsafe character (or share a display name) can't collide.
         used_names = set()
-        siren_filenames = {}
+        export_filenames = {}
         for c in selected:
-            if c['kind'] != 'siren_contour':
+            if c['kind'] not in ('gis_layer_contour', 'gis_layer_flat'):
                 continue
-            base = self._sanitize_export_name(c['siren'].name)
+            base = self._sanitize_export_name(c['label'])
             name = base
             suffix = 2
             while name in used_names:
                 name = f"{base}_{suffix}"
                 suffix += 1
             used_names.add(name)
-            siren_filenames[c['key']] = name
+            export_filenames[c['key']] = name
 
         # Resolve final output paths up front so we can ask about overwrites once.
         planned = []  # list of (candidate, export_path)
         for c in selected:
-            if c['kind'] == 'siren_contour':
-                filename = f"{siren_filenames[c['key']]}.{format_key}"
-            elif c['kind'] == 'combined':
-                filename = f"Combined_Contours.{format_key}"
+            if c['kind'] in ('gis_layer_contour', 'gis_layer_flat'):
+                filename = f"{export_filenames[c['key']]}.{format_key}"
             elif c['kind'] == 'points':
                 filename = f"Sirens.{format_key}"
             else:
                 continue
             planned.append((c, os.path.join(destination_dir, filename)))
 
-        # The forensic-trail metadata from the calculation that produced
-        # these contours travels with them - copied (not moved) into every
-        # export destination, since the same calculation can be exported to
-        # multiple folders/formats over time.
-        metadata_export_path = None
-        if self.last_metadata_file and os.path.exists(self.last_metadata_file):
-            metadata_export_path = os.path.join(destination_dir, os.path.basename(self.last_metadata_file))
+        # Each stored contour layer carries its own calculation_metadata
+        # dict (captured when it was stored/imported, see GISLayer) -
+        # written out as a small sidecar JSON next to that layer's export,
+        # rather than a single global "last calculation" file, since the
+        # layers being exported here may be from very different runs.
+        metadata_sidecars = []  # list of (metadata_dict, export_path)
+        for c, export_path in planned:
+            if c['kind'] == 'gis_layer_contour' and c.get('metadata'):
+                sidecar_path = os.path.splitext(export_path)[0] + '_metadata.json'
+                metadata_sidecars.append((c['metadata'], sidecar_path))
 
         existing = [path for _c, path in planned if os.path.exists(path)]
-        if metadata_export_path and os.path.exists(metadata_export_path):
-            existing.append(metadata_export_path)
+        existing += [path for _m, path in metadata_sidecars if os.path.exists(path)]
         if existing:
             reply = QMessageBox.question(
                 self, "Overwrite Files?",
@@ -1987,6 +2001,12 @@ class SirenAnalysisApp(QMainWindow):
                             'longitude': siren.lng
                         })
                     gdf = gpd.GeoDataFrame(siren_data, crs="EPSG:4326")
+                elif c['kind'] == 'gis_layer_flat':
+                    layer = c['layer']
+                    gdf = gpd.GeoDataFrame(
+                        [{'geometry': layer.geometry, 'name': layer.name, 'value': layer.value}],
+                        crs="EPSG:4326"
+                    )
                 else:
                     gdf = gpd.read_file(c['geojson_path'])
 
@@ -1995,10 +2015,12 @@ class SirenAnalysisApp(QMainWindow):
                 exported_count += 1
 
             metadata_note = ""
-            if metadata_export_path:
-                shutil.copy2(self.last_metadata_file, metadata_export_path)
-                print(f"✅ Copied calculation metadata: {os.path.basename(metadata_export_path)}")
-                metadata_note = " plus the calculation metadata"
+            for metadata_dict, sidecar_path in metadata_sidecars:
+                with open(sidecar_path, 'w') as f:
+                    json.dump(metadata_dict, f, indent=2)
+                print(f"✅ Wrote calculation metadata: {os.path.basename(sidecar_path)}")
+            if metadata_sidecars:
+                metadata_note = " plus calculation metadata"
 
             self.update_status(f"Exported {exported_count} layer(s){metadata_note} to {destination_dir}")
             QMessageBox.information(
@@ -2666,7 +2688,7 @@ class SirenAnalysisApp(QMainWindow):
 
         style_info = {'type': layer.layer_type}
         if layer.layer_type == 'flat':
-            style_info['color'] = '#3388ff'
+            style_info['color'] = layer.color or '#3388ff'
             if layer.value is not None:
                 style_info['value'] = layer.value
 
@@ -2768,9 +2790,19 @@ class SirenAnalysisApp(QMainWindow):
         self.update_status("Removed GIS layer.")
 
     def _summarize_metadata(self, metadata):
-        """Builds a one-line summary from a calculation_metadata_*.json dict for a stored contour layer's row."""
+        """Builds a one-line summary from a calculation_metadata_*.json dict (or a FEMA result summary dict, see _store_fema_layer) for a stored layer's row."""
         if not metadata:
             return ""
+
+        if metadata.get('analysis_type') == 'FEMA Compliance':
+            role = metadata.get('layer_role', '?')
+            pct = metadata.get('compliance_rate_pct', '?')
+            timestamp = metadata.get('timestamp', '')
+            try:
+                ts = datetime.fromisoformat(timestamp).strftime('%Y-%m-%d %H:%M')
+            except (ValueError, TypeError):
+                ts = timestamp
+            return f"FEMA {role} · {pct}% compliant overall · {ts}"
 
         params = metadata.get('parameters', {}) or {}
         model = metadata.get('acoustic_model', '?')
@@ -2863,8 +2895,8 @@ class SirenAnalysisApp(QMainWindow):
             self.fema_result = result
             self.fema_overlay_visible = True
             
-            # Enable the export button and overlay toggle
-            self.fema_export_button.setEnabled(True)
+            # Enable the store button and overlay toggle
+            self.fema_store_button.setEnabled(True)
             self.fema_overlay_checkbox.setChecked(True)
             self.fema_overlay_checkbox.setEnabled(True)
             
@@ -2922,116 +2954,90 @@ class SirenAnalysisApp(QMainWindow):
         status = "shown" if is_visible else "hidden"
         self.update_status(f"FEMA compliance overlay {status}")
     
-    def _export_fema_data(self):
-        """Exports FEMA compliance data files to a user-specified location."""
-        try:
-            if not hasattr(self, 'fema_result') or self.fema_result is None:
-                QMessageBox.warning(
-                    self,
-                    "No Data to Export",
-                    "Please run FEMA compliance analysis first."
-                )
-                return
-            
-            # Use standard Save File dialog to get both location and base name
-            # User saves a "marker" file, we use its name as the root
-            file_path, _ = QFileDialog.getSaveFileName(
-                self,
-                "Export FEMA Data - Choose location and base name",
-                "FEMA_Compliance_Export.txt",  # Default name with extension
-                "Text Files (*.txt)"
+    def _store_fema_layer(self):
+        """
+        Stores the most recent FEMA compliance run's compliant/non-compliant
+        results as persistent GISLayers (Layers dock) - same "Store Current
+        Result" pattern siren contours already use (_store_current_contour),
+        using the files run_fema_compliance_from_gui() already wrote to disk
+        rather than writing anything new here. Starts hidden, since the live
+        result from that same run is already showing on the map.
+        """
+        if not hasattr(self, 'fema_result') or self.fema_result is None:
+            QMessageBox.information(
+                self, "No Results",
+                "Run FEMA Compliance Analysis first - no results to store."
             )
-            
-            if not file_path:
-                return  # User cancelled
-            
-            # Extract directory and root name from the selected path
-            export_dir = os.path.dirname(file_path)
-            # Remove the .txt extension to get the root name
-            root_name = os.path.splitext(os.path.basename(file_path))[0]
-            
-            # Get the source file paths from the stored result
-            result = self.fema_result
-            
-            # Define the 4 files to copy:
-            # 1. Compliant shapefile (GeoJSON)
-            # 2. Non-compliant shapefile (GeoJSON)
-            # 3. County-level CSV
-            # 4. Block-level CSV
-            
-            files_to_copy = []
-            
-            # Compliant GeoJSON
-            if hasattr(result, 'compliant_file_path') and os.path.exists(result.compliant_file_path):
-                source = result.compliant_file_path
-                dest = os.path.join(export_dir, f"{root_name}_compliant.geojson")
-                files_to_copy.append((source, dest, "Compliant areas"))
-            
-            # Non-compliant GeoJSON
-            if hasattr(result, 'noncompliant_file_path') and os.path.exists(result.noncompliant_file_path):
-                source = result.noncompliant_file_path
-                dest = os.path.join(export_dir, f"{root_name}_noncompliant.geojson")
-                files_to_copy.append((source, dest, "Non-compliant areas"))
-            
-            # County-level metrics CSV
-            if hasattr(result, 'metrics_csv_path') and os.path.exists(result.metrics_csv_path):
-                source = result.metrics_csv_path
-                dest = os.path.join(export_dir, f"{root_name}_county_metrics.csv")
-                files_to_copy.append((source, dest, "County metrics"))
-            
-            # Block-level details CSV - need to construct the path
-            # It should be in the same directory with pattern: *_fema_block_details.csv
-            if hasattr(result, 'compliant_file_path'):
-                source_dir = os.path.dirname(result.compliant_file_path)
-                # Get the base name from compliant file and look for block details
-                base_name = os.path.basename(result.compliant_file_path).replace('_fema_compliant.geojson', '')
-                block_csv_path = os.path.join(source_dir, f"{base_name}_fema_block_details.csv")
-                
-                if os.path.exists(block_csv_path):
-                    dest = os.path.join(export_dir, f"{root_name}_block_details.csv")
-                    files_to_copy.append((block_csv_path, dest, "Block-level details"))
-            
-            # Copy all files
-            import shutil
-            copied_files = []
-            
-            for source, dest, description in files_to_copy:
-                try:
-                    shutil.copy2(source, dest)
-                    copied_files.append(f"✓ {description}: {os.path.basename(dest)}")
-                except Exception as e:
-                    print(f"Error copying {description}: {e}")
-            
-            # Delete the marker .txt file if it was created
-            if os.path.exists(file_path):
-                try:
-                    os.remove(file_path)
-                except:
-                    pass  # Ignore if we can't delete it
-            
-            # Show success message
-            if copied_files:
-                QMessageBox.information(
-                    self,
-                    "Export Successful",
-                    f"Exported {len(copied_files)} files to:\n{export_dir}\n\n" +
-                    "\n".join(copied_files)
-                )
-                self.update_status(f"FEMA data exported to {export_dir}")
-            else:
-                QMessageBox.warning(
-                    self,
-                    "Export Failed",
-                    "No files were found to export."
-                )
-        
-        except Exception as e:
-            error_msg = f"Error exporting FEMA data:\n{str(e)}"
-            print(f"\n❌ {error_msg}")
-            QMessageBox.critical(self, "Export Error", error_msg)
-            import traceback
-            traceback.print_exc()
-    
+            return
+
+        result = self.fema_result
+        timestamp = datetime.now().strftime('%Y-%m-%d %H:%M')
+        compliance_pct = result.compliance_rate * 100
+
+        base_metadata = {
+            'analysis_type': 'FEMA Compliance',
+            'compliance_rate_pct': round(compliance_pct, 2),
+            'total_epz_population': result.total_epz_population,
+            'compliant_population': result.compliant_population,
+            'noncompliant_population': result.noncompliant_population,
+            'timestamp': datetime.now().isoformat(),
+        }
+
+        stored_any = False
+
+        if os.path.exists(result.compliant_file_path):
+            # layer_type='flat' (not 'contour'): FEMA compliance features
+            # have no LEVEL_DB/COLOR properties the way siren contours do,
+            # so the per-level contour rendering path finds nothing to
+            # group and silently draws nothing. 'flat' renders every
+            # feature in the file in one color instead - geojson_path
+            # (not geometry) tells GISLayer/app.py this is a file-backed
+            # flat layer, same idea as a 'contour' layer's file reference,
+            # just drawn as a single color like an imported ambient region.
+            # Color matches the original live-overlay's displayFEMACompliant.
+            layer = GISLayer(
+                id=uuid.uuid4().hex,
+                name=f"Stored: FEMA Compliant ({compliance_pct:.0f}%, {timestamp})",
+                layer_type='flat',
+                source='stored',
+                visible=False,
+                created=datetime.now(),
+                geojson_path=result.compliant_file_path,
+                color='#00FF00',
+                metadata={**base_metadata, 'layer_role': 'compliant'},
+            )
+            with open(result.compliant_file_path, 'r') as f:
+                geojson_str = f.read()
+            self._add_gis_layer(layer, geojson_str)
+            stored_any = True
+
+        if os.path.exists(result.noncompliant_file_path):
+            # Color matches the original live-overlay's displayFEMANonCompliant.
+            layer = GISLayer(
+                id=uuid.uuid4().hex,
+                name=f"Stored: FEMA Non-Compliant ({compliance_pct:.0f}%, {timestamp})",
+                layer_type='flat',
+                source='stored',
+                visible=False,
+                created=datetime.now(),
+                geojson_path=result.noncompliant_file_path,
+                color='#545353',
+                metadata={**base_metadata, 'layer_role': 'noncompliant'},
+            )
+            with open(result.noncompliant_file_path, 'r') as f:
+                geojson_str = f.read()
+            self._add_gis_layer(layer, geojson_str)
+            stored_any = True
+
+        if stored_any:
+            self.update_status(f"Stored FEMA result: {compliance_pct:.0f}% compliant ({timestamp})")
+        else:
+            QMessageBox.warning(
+                self, "No Files Found",
+                "FEMA result files were not found on disk - nothing to store."
+            )
+
+
     def _new_case(self):
         """Prompts user to start a new case, clearing all sirens."""
         if not self.siren_data:
@@ -3052,6 +3058,8 @@ class SirenAnalysisApp(QMainWindow):
             self._clear_all_sirens()
             # Clear contours
             self._clear_contours()
+            # Clear stored/imported GIS layers
+            self._clear_gis_layers()
             # Reset parameters to defaults
             self._reset_parameters_to_defaults()
             self.update_status("New case started")
@@ -3144,6 +3152,8 @@ class SirenAnalysisApp(QMainWindow):
         if self.combined_contour is not None:
             case_data["combined_contours"] = [self.combined_contour.to_dict()]
 
+        case_data["gis_layers"] = [layer.to_dict() for layer in self.gis_layers]
+
         # Write to file with pretty formatting
         with open(file_path, 'w') as f:
             json.dump(case_data, f, indent=2)
@@ -3198,7 +3208,8 @@ class SirenAnalysisApp(QMainWindow):
         # Clear existing data
         self._clear_all_sirens()
         self._clear_contours()
-        
+        self._clear_gis_layers()
+
         # Load parameters into GUI - one shared widget set now (see the
         # consolidated Calculation tab). Reads only the new flat key names;
         # older case files saved a separate nord2000_-prefixed set for
@@ -3277,6 +3288,30 @@ class SirenAnalysisApp(QMainWindow):
             print(f"Restored combined contour: {self.combined_contour.name}")
         else:
             self.combined_contour = None
+
+        # Restore stored/imported GIS layers. 'contour' layers reference a
+        # file that must still exist on disk (cached_contours/GIS_out are
+        # never cleaned up, but a case file moved to another machine or an
+        # old case after a manual cleanup could still be missing one) -
+        # skipped with a printed note rather than failing the whole load.
+        # 'flat' layers carry their geometry inline, so they always restore.
+        for layer_dict in case_data.get("gis_layers", []):
+            try:
+                layer = GISLayer.from_dict(layer_dict)
+            except Exception as e:
+                print(f"Skipping GIS layer - couldn't parse: {e}")
+                continue
+
+            if layer.geojson_path:
+                if not os.path.exists(layer.geojson_path):
+                    print(f"Skipping stored GIS layer '{layer.name}' - file no longer exists: {layer.geojson_path}")
+                    continue
+                with open(layer.geojson_path, 'r') as f:
+                    geojson_str = f.read()
+            else:
+                geojson_str = gpd.GeoSeries([layer.geometry], crs='EPSG:4326').to_json()
+
+            self._add_gis_layer(layer, geojson_str)
 
         QTimer.singleShot(5000, lambda: self._load_cached_contours_for_case(sirens_list, contour_mode))
 

@@ -83,11 +83,6 @@ class WebChannelBridge(QObject):
         self.main_window.sync_analysis_point_list(json_point_list)
 
     @pyqtSlot()
-    def exportContours(self):
-        """Handles contour export request from JavaScript."""
-        self.main_window._export_contours_dialog()
-
-    @pyqtSlot()
     def _clear_contours(self):
         """Called when user confirms removal of all contours"""
         print("All contours cleared by user")        
