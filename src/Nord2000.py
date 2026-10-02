@@ -35,6 +35,24 @@ _DRIVER_EXE = os.path.normpath(os.path.join(
 
 MAX_BANDS = 30  # must match MAX_BANDS in fortran/nord2000_driver/src/main.f90
 
+# The vendor Nord2000 code (calcac0_ground.for, calcfth.for, compro21.for)
+# treats each frequency band's *position in the list* as its absolute
+# 1/3-octave band number, rather than computing it from the frequency
+# value itself - see Nord2000_full_band_grid_fix.md for the full
+# root-cause writeup (found/fixed in the 2026 PySim repo, 2026-09-30).
+# Calling it with anything but this exact, contiguous 25 Hz-10 kHz grid
+# silently miscalculates refraction-dependent terms (up to ~0.8 dB at a
+# screened receiver, when wind or a temperature gradient is on).
+# calculate_excess_attenuation() below refuses anything else, so no
+# caller can reintroduce the bug - see CalculationJob._calculate() (the
+# only call site) for how a siren's own, possibly shorter band list gets
+# padded to this grid before the call, and the result mapped back to the
+# siren's own bands by frequency afterward.
+SOURCE_FREQUENCIES = np.array([
+    25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
+    1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000,
+], dtype=float)
+
 # Fallback defaults for headless/non-GUI callers (z0/cv2/ct2 also have GUI
 # fields on the Nord2000 tab - see app.py's _model_widgets['Nord2000']).
 # z0/cv2/ct2 are the vendor's "typical daytime turbulence" example values
@@ -67,7 +85,13 @@ def calculate_excess_attenuation(paths, source_levels: np.ndarray, parameters: d
     Args:
         paths: PropagationPaths object with precompute_all() already run,
                including bearing_deg (see PropagationPaths.py).
-        source_levels: Source spectrum [frequencies, levels] - shape (2, n_frequencies)
+        source_levels: [frequencies, levels], shape (2, 27) - frequencies
+            MUST be exactly SOURCE_FREQUENCIES (see module-level comment
+            above); raises ValueError otherwise. Levels are not read at
+            all (Nord2000's excess attenuation depends only on
+            frequency, not source level - nothing here gets written to
+            the deck), so callers with fewer real bands than the full
+            grid can pass anything in that row, e.g. zeros.
         parameters: Dict with calculation parameters. Reads temperature_c (as
             Nord2000's ground temperature t0) plus the nord2000_*/wind_*
             keys in DEFAULT_PARAMETERS above, falling back to those defaults
@@ -75,9 +99,12 @@ def calculate_excess_attenuation(paths, source_levels: np.ndarray, parameters: d
 
     Returns:
         np.ndarray: SPL relative to free field, in dB, shape
-            (n_receivers, n_frequencies). Negative = real screening loss,
-            positive = enhancement - not yet sign-flipped into an
-            attenuation; see module docstring.
+            (n_receivers, 27) - one column per SOURCE_FREQUENCIES band,
+            regardless of which bands the caller's siren actually has
+            data for. Negative = real screening loss, positive =
+            enhancement - not yet sign-flipped into an attenuation; see
+            module docstring. Callers select the bands they actually
+            need from this by frequency (see CalculationJob._calculate()).
     """
     if paths.bearing_deg is None:
         raise ValueError(
@@ -87,6 +114,19 @@ def calculate_excess_attenuation(paths, source_levels: np.ndarray, parameters: d
 
     frequencies = source_levels[0, :]
     n_frequencies = len(frequencies)
+
+    # Guard against the band-grid bug (see SOURCE_FREQUENCIES above) -
+    # this must be the exact, full 25 Hz-10 kHz grid, not a siren's own
+    # (possibly shorter or differently-starting) band list.
+    if not (n_frequencies == len(SOURCE_FREQUENCIES) and np.allclose(frequencies, SOURCE_FREQUENCIES)):
+        raise ValueError(
+            "Nord2000 must be called with the full 25 Hz-10 kHz 1/3-octave "
+            f"grid ({len(SOURCE_FREQUENCIES)} bands) - see "
+            "Nord2000_full_band_grid_fix.md. Got "
+            f"{n_frequencies} band(s)" +
+            (f" starting at {frequencies[0]:g} Hz." if n_frequencies else ".")
+        )
+
     if n_frequencies > MAX_BANDS:
         raise ValueError(
             f"Nord2000 driver supports at most {MAX_BANDS} frequency bands, got {n_frequencies}."

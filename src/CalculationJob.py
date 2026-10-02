@@ -986,7 +986,36 @@ class CalculationJob:
             # ISO 9613-2 has, so the whole term is treated as Ascreen and
             # SUBTRACTED below to convert it into the same "more positive =
             # more total loss" convention Adiv/Aatm/A_total already use.
-            Ascreen = self.model.calculate_excess_attenuation(paths, siren.source_levels, self.parameters)
+            #
+            # Nord2000.calculate_excess_attenuation() requires the full
+            # 25 Hz-10 kHz grid regardless of which bands this siren
+            # actually has (see Nord2000_full_band_grid_fix.md /
+            # Nord2000.SOURCE_FREQUENCIES) - the vendor code treats each
+            # band's list position as its absolute frequency, so a
+            # shorter or differently-starting list silently miscalculates
+            # refraction-dependent terms. Levels don't matter to that
+            # call (only frequencies get written to the deck), so this
+            # placeholder spectrum's level row is never read.
+            siren_frequencies = siren.source_levels[0, :]
+            full_grid_source_levels = np.vstack([
+                Nord2000.SOURCE_FREQUENCIES,
+                np.zeros_like(Nord2000.SOURCE_FREQUENCIES),
+            ])
+            Ascreen_full = self.model.calculate_excess_attenuation(
+                paths, full_grid_source_levels, self.parameters
+            )  # shape (n_receivers, 27)
+
+            # Map back down to this siren's own bands by frequency (not
+            # list position) - every siren's declared bands must be an
+            # exact subset of Nord2000.SOURCE_FREQUENCIES.
+            band_indices = np.searchsorted(Nord2000.SOURCE_FREQUENCIES, siren_frequencies)
+            if not np.allclose(Nord2000.SOURCE_FREQUENCIES[band_indices], siren_frequencies, rtol=1e-6):
+                raise ValueError(
+                    f"Siren '{siren.name}' uses frequency bands that aren't on "
+                    f"Nord2000's 25 Hz-10 kHz 1/3-octave grid: {siren_frequencies}"
+                )
+            Ascreen = Ascreen_full[:, band_indices]
+
             Amisc = np.zeros_like(Ascreen)
             A_total = Adiv + Aatm - Ascreen + Amisc
         else:
