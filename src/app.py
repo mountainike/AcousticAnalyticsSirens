@@ -1496,12 +1496,21 @@ class SirenAnalysisApp(QMainWindow):
     # --- Analysis Point Results Display ---
 
     def _refresh_analysis_point_results(self, row):
-        """Called when the selected point in the list changes - rebuilds the
-        siren dropdown (individual mode only) and shows that point's result."""
+        """Called when the selected point in the list changes - highlights
+        the matching marker on the map, rebuilds the siren dropdown
+        (individual mode only), and shows that point's result."""
         self.analysis_results_siren_combo.blockSignals(True)
         self.analysis_results_siren_combo.clear()
 
-        if row < 0 or row >= len(self.analysis_points) or not self.last_receivers:
+        row_valid = 0 <= row < len(self.analysis_points)
+        if row_valid:
+            # Highlight the matching marker regardless of whether results
+            # exist yet - selection and "has this been calculated" are
+            # separate concerns. See _select_analysis_point_row for the
+            # reverse direction (clicking the marker selects this row).
+            self._call_js_method('setActiveAnalysisPoint', self.analysis_points[row]['id'])
+
+        if not row_valid or not self.last_receivers:
             self.analysis_results_siren_combo.setVisible(False)
             self.analysis_results_siren_combo.blockSignals(False)
             self._show_no_results("No results yet - run a calculation.")
@@ -1525,6 +1534,19 @@ class SirenAnalysisApp(QMainWindow):
 
         self.analysis_results_siren_combo.blockSignals(False)
         self._display_analysis_point_result()
+
+    def _select_analysis_point_row(self, point_id):
+        """Selects the Analysis Points list row matching point_id - called
+        when its marker is left-clicked on the map (bridge.py's
+        analysisPointActivated). Triggers currentRowChanged ->
+        _refresh_analysis_point_results automatically, which pushes
+        setActiveAnalysisPoint back to JS too - a harmless redundant
+        re-set of the same id the marker click already applied locally,
+        not a loop (that push doesn't call back into Python)."""
+        for row, p in enumerate(self.analysis_points):
+            if p.get('id') == point_id:
+                self.analysis_points_list_widget.setCurrentRow(row)
+                return
 
     def _display_analysis_point_result(self):
         """Populates the summary label + spectrum table for the currently

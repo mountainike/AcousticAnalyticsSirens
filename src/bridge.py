@@ -78,6 +78,11 @@ class WebChannelBridge(QObject):
         self.main_window.update_status(f"Analysis point ID {point_id} removed.")
 
     @pyqtSlot(str)
+    def analysisPointActivated(self, point_id):
+        """Called when an analysis point marker is left-clicked on the map - selects the matching row in the Analysis Points list."""
+        self.main_window._select_analysis_point_row(point_id)
+
+    @pyqtSlot(str)
     def analysisPointListUpdated(self, json_point_list):
         """Called by JavaScript whenever the full list of analysis points is updated."""
         self.main_window.sync_analysis_point_list(json_point_list)

@@ -478,11 +478,20 @@ function attachAnalysisPointMarkerListeners(marker) {
         return;
     }
 
-    // Left-click to select/activate the analysis point (visual styling only)
+    // Left-click to select/activate the analysis point - updates this
+    // marker's visual styling locally, and tells Python so it can select
+    // the matching row in the Analysis Points list (one-way: Python's
+    // response to that, setCurrentRow() -> currentRowChanged ->
+    // _refresh_analysis_point_results(), pushes setActiveAnalysisPoint
+    // back here too, but that's just a harmless redundant re-set of the
+    // same id, not a loop - see app.py's _select_analysis_point_row).
     markerElement.addEventListener('click', function(e) {
         e.stopPropagation();
         e.preventDefault();
         setActiveAnalysisPoint(marker.id);
+        if (pyqtBridge) {
+            pyqtBridge.analysisPointActivated(marker.id);
+        }
     });
 
     markerElement.addEventListener('contextmenu', function(e) {
