@@ -17,6 +17,7 @@ import time
 import requests
 import numpy as np
 import rasterio
+import rasterio.windows
 from rasterio.merge import merge
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -85,7 +86,21 @@ class NLCDFetcher:
 
     # Puerto Rico + surrounding islands (Vieques, Culebra), generous bounding box
     PR_BOUNDS = {'west': -68.0, 'east': -65.0, 'south': 17.0, 'north': 19.0}
-    
+
+    # CONUS landcover is pulled from this instead of MRLC's WCS - a
+    # public-domain, no-auth, HTTP-range-capable Cloud-Optimized GeoTIFF
+    # mirror of the Annual NLCD CONUS mosaic, maintained by Carl Boettiger's
+    # lab (https://source.coop/cboettig/land-cover/nlcd). It's already in
+    # EPSG:4326, same as every other raster this app loads, so no
+    # reprojection is needed, and being static cloud storage (vs. MRLC's
+    # live query-computation WCS) it has no server-side request-size limit
+    # and no "503 - maintenance/capacity" outages to retry around. Puerto
+    # Rico isn't covered there, so PR landcover still goes through the WCS
+    # path below. See TODO.txt's original "switch to a COG" item
+    # (2026-09-11) and the outage that prompted actually doing it
+    # (2026-10-28) for the full backstory.
+    SOURCE_COOP_LANDCOVER_URL = "https://s3-west.nrp-nautilus.io/public-land-cover/nlcd/nlcd-2021-cog.tif"
+
     def __init__(self, cache_dir='tiffFiles', max_workers=5):
         """
         Initialize the NLCD fetcher.
@@ -142,26 +157,36 @@ class NLCDFetcher:
         
         west, south = lower_left
         east, north = upper_right
-        
+
         # Calculate area size
         width_km, height_km = self._calculate_dimensions_km(lower_left, upper_right)
         area_km2 = width_km * height_km
-        
+
         product_info = self.PRODUCTS[product]
-        
+
         print(f"\n{'='*60}")
         print(f"NLCD {product_info['description']} Data Request")
         print(f"Area: {width_km:.1f} km × {height_km:.1f} km ({area_km2:.0f} km²)")
         print(f"Bounds: ({west:.4f}, {south:.4f}) to ({east:.4f}, {north:.4f})")
-        
+        print(f"{'='*60}\n")
+
+        # CONUS landcover: crop it from the locally-cached Source
+        # Cooperative COG (see SOURCE_COOP_LANDCOVER_URL) rather than
+        # querying MRLC's WCS - no tiling needed either way, a windowed
+        # read has no size limit. PR landcover and every other product
+        # (tree_canopy) fall through to the WCS path below unchanged.
+        if product == 'landcover' and self._get_region(lower_left, upper_right) == 'CONUS':
+            try:
+                return self._fetch_landcover_from_cog(lower_left, upper_right, str(output_path))
+            except Exception as e:
+                print(f"   ⚠️  Source Cooperative COG fetch failed ({e}) - falling back to MRLC WCS...")
+
         # Determine if we need tiling
         if width_km <= self.tile_size_km and height_km <= self.tile_size_km:
             print(f"Single tile sufficient (< {self.tile_size_km}km)")
-            print(f"{'='*60}\n")
             return self._fetch_single_tile(lower_left, upper_right, str(output_path), product)
         else:
             print(f"Area requires tiling (> {self.tile_size_km}km)")
-            print(f"{'='*60}\n")
             return self._fetch_tiled(lower_left, upper_right, str(output_path), product)
     
     def _get_region(self, lower_left, upper_right):
@@ -178,6 +203,123 @@ class NLCDFetcher:
         if b['west'] <= center_lon <= b['east'] and b['south'] <= center_lat <= b['north']:
             return 'PR'
         return 'CONUS'
+
+    def _ensure_source_coop_landcover_cached(self):
+        """
+        Downloads the full CONUS NLCD landcover COG from Source Cooperative
+        to a shared local cache (~1.4GB, one-time per machine) if it isn't
+        there already, then returns its local path. Every AOI request after
+        that crops this local file directly with rasterio - no network call
+        at all, unlike MRLC's WCS which is queried fresh every time.
+
+        Deliberately NOT read directly over HTTPS via rasterio/GDAL's own
+        vsicurl (which would avoid downloading the whole file) - on this
+        machine, GDAL's bundled curl only has the schannel SSL backend
+        available, which fails to validate this host's certificate chain
+        (CERT_TRUST_IS_PARTIAL_CHAIN) even though the exact same host
+        validates fine through Python's requests + truststore (used here,
+        and everywhere else in this app's fetchers - see the module-level
+        truststore.inject_into_ssl() call). Downloading once with requests
+        and reading the local file afterward sidesteps that GDAL-specific
+        TLS quirk entirely without weakening certificate verification.
+        """
+        full_path = self.cache_dir / '_nlcd_source_coop' / 'nlcd-2021-landcover-conus.tif'
+        full_path.parent.mkdir(exist_ok=True)
+
+        if full_path.exists():
+            return full_path
+
+        tmp_path = full_path.with_suffix('.tif.part')
+        url = self.SOURCE_COOP_LANDCOVER_URL
+
+        print(f"Fetching the full CONUS NLCD landcover COG from Source Cooperative")
+        print(f"(one-time download, ~1.4GB - every AOI after this is a fast local crop, no network call)...")
+
+        max_attempts = 3
+        retry_delay = 10  # seconds, doubles each retry
+        last_error = None
+
+        for attempt in range(1, max_attempts + 1):
+            start_time = time.time()
+            try:
+                with self.session.get(url, stream=True, timeout=self.timeout) as response:
+                    if response.status_code != 200:
+                        raise Exception(f"HTTP {response.status_code} fetching {url}")
+
+                    total_bytes = int(response.headers.get('Content-Length', 0))
+                    downloaded = 0
+                    next_report_pct = 10
+                    with open(tmp_path, 'wb') as f:
+                        for chunk in response.iter_content(chunk_size=1024 * 1024):
+                            if chunk:
+                                f.write(chunk)
+                                downloaded += len(chunk)
+                                if total_bytes and 100 * downloaded / total_bytes >= next_report_pct:
+                                    print(f"   ...{100 * downloaded / total_bytes:.0f}% "
+                                          f"({downloaded / (1024**2):.0f} / {total_bytes / (1024**2):.0f} MB)")
+                                    next_report_pct += 10
+
+                # Verify it's a valid GeoTIFF before treating it as cached
+                with rasterio.open(tmp_path):
+                    pass
+
+                os.replace(tmp_path, full_path)
+                elapsed = time.time() - start_time
+                print(f"   ✅ Downloaded in {elapsed:.0f}s - cached at {full_path}\n")
+                return full_path
+
+            except Exception as e:
+                last_error = e
+                if tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+                if attempt < max_attempts:
+                    print(f"   ⚠️  Download failed ({e}) - retrying in {retry_delay}s...")
+                    time.sleep(retry_delay)
+                    retry_delay *= 2
+
+        raise Exception(f"Failed to download Source Cooperative NLCD COG after {max_attempts} attempts: {last_error}")
+
+    def _fetch_landcover_from_cog(self, lower_left, upper_right, output_path):
+        """
+        Crops the locally-cached full CONUS landcover COG (see
+        _ensure_source_coop_landcover_cached) to the requested bbox and
+        writes it as its own small GeoTIFF at output_path - same return
+        contract as _fetch_single_tile.
+        """
+        full_path = self._ensure_source_coop_landcover_cached()
+        west, south = lower_left
+        east, north = upper_right
+
+        print(f"Cropping local NLCD landcover COG to the requested area...")
+
+        with rasterio.open(full_path) as src:
+            window = rasterio.windows.from_bounds(west, south, east, north, transform=src.transform)
+            fill_value = src.nodata if src.nodata is not None else 0
+            data = src.read(1, window=window, boundless=True, fill_value=fill_value)
+            out_transform = rasterio.windows.transform(window, src.transform)
+
+            out_meta = {
+                'driver': 'GTiff',
+                'height': data.shape[0],
+                'width': data.shape[1],
+                'count': 1,
+                'dtype': data.dtype,
+                'crs': src.crs,
+                'transform': out_transform,
+                'nodata': src.nodata,
+                'compress': 'lzw',
+            }
+
+        with rasterio.open(output_path, 'w', **out_meta) as dst:
+            dst.write(data, 1)
+
+        print(f"✅ Cropped landcover: {data.shape} ({data.dtype})")
+        print(f"   Saved to: {output_path}\n")
+
+        return output_path
 
     def _fetch_single_tile(self, lower_left, upper_right, output_path, product):
         """
@@ -232,62 +374,88 @@ class NLCDFetcher:
             'FORMAT': 'GeoTIFF'
         }
         
-        # Download
-        start_time = time.time()
-        
-        try:
-            print(f"Connecting to MRLC WCS service...")
-            response = self.session.get(
-                self.base_url,
-                params=params,
-                stream=True,
-                timeout=self.timeout
-            )
-            
-            if response.status_code != 200:
-                error_msg = f"MRLC WCS error: {response.status_code}"
-                try:
-                    # Try to get error details
-                    error_text = response.text[:1000]
-                    error_msg += f"\n{error_text}"
-                except:
-                    pass
-                raise Exception(error_msg)
-            
-            # Check if response is actually a GeoTIFF
-            content_type = response.headers.get('Content-Type', '')
-            if 'xml' in content_type.lower() or 'html' in content_type.lower():
-                # Server returned an error in XML/HTML format
-                error_text = response.text[:1000]
-                raise Exception(f"Server returned error instead of GeoTIFF:\n{error_text}")
-            
-            # Write to file
-            print(f"Downloading...")
-            with open(output_path, 'wb') as f:
-                for chunk in response.iter_content(chunk_size=65536):  # 64KB chunks
-                    if chunk:
-                        f.write(chunk)
-            
-            elapsed = time.time() - start_time
-            file_size_mb = os.path.getsize(output_path) / (1024 * 1024)
-            
-            # Verify the file is a valid GeoTIFF
+        # Download, retrying a few times on transient server-side errors
+        # (503/502/504 - MRLC's own 503 page calls these "maintenance
+        # downtime or capacity problems", which usually clear within a
+        # minute or two) before giving up.
+        retryable_statuses = (502, 503, 504)
+        max_attempts = 3
+        retry_delay = 5  # seconds, doubles each retry
+
+        for attempt in range(1, max_attempts + 1):
+            start_time = time.time()
+
             try:
-                with rasterio.open(output_path) as verify:
-                    print(f"✅ Downloaded in {elapsed:.1f}s ({file_size_mb:.1f} MB)")
-                    print(f"   Dimensions: {verify.width} × {verify.height} pixels")
-                    print(f"   Saved to: {output_path}\n")
-            except rasterio.errors.RasterioIOError:
-                # File is not a valid GeoTIFF
-                os.remove(output_path)
-                raise Exception("Server returned invalid GeoTIFF. Try reducing area size.")
-            
-            return output_path
-            
-        except requests.exceptions.Timeout:
-            raise Exception("MRLC WCS request timed out. Try reducing area size or check internet connection.")
-        except requests.exceptions.RequestException as e:
-            raise Exception(f"Network error downloading NLCD data: {e}")
+                print(f"Connecting to MRLC WCS service..."
+                      + (f" (attempt {attempt}/{max_attempts})" if attempt > 1 else ""))
+                response = self.session.get(
+                    self.base_url,
+                    params=params,
+                    stream=True,
+                    timeout=self.timeout
+                )
+
+                if response.status_code != 200:
+                    if response.status_code in retryable_statuses and attempt < max_attempts:
+                        print(f"   ⚠️  MRLC WCS returned {response.status_code} (likely temporary) - "
+                              f"retrying in {retry_delay}s...")
+                        time.sleep(retry_delay)
+                        retry_delay *= 2
+                        continue
+                    reason = (
+                        "the service is temporarily unavailable (maintenance or over capacity)"
+                        if response.status_code in retryable_statuses
+                        else f"HTTP {response.status_code}"
+                    )
+                    raise Exception(
+                        f"MRLC WCS request failed: {reason}. "
+                        f"Try again later, or see https://www.mrlc.gov for service status."
+                    )
+
+                # Check if response is actually a GeoTIFF
+                content_type = response.headers.get('Content-Type', '')
+                if 'xml' in content_type.lower() or 'html' in content_type.lower():
+                    # Server returned an error in XML/HTML format
+                    error_text = response.text[:1000]
+                    raise Exception(f"Server returned error instead of GeoTIFF:\n{error_text}")
+
+                # Write to file
+                print(f"Downloading...")
+                with open(output_path, 'wb') as f:
+                    for chunk in response.iter_content(chunk_size=65536):  # 64KB chunks
+                        if chunk:
+                            f.write(chunk)
+
+                elapsed = time.time() - start_time
+                file_size_mb = os.path.getsize(output_path) / (1024 * 1024)
+
+                # Verify the file is a valid GeoTIFF
+                try:
+                    with rasterio.open(output_path) as verify:
+                        print(f"✅ Downloaded in {elapsed:.1f}s ({file_size_mb:.1f} MB)")
+                        print(f"   Dimensions: {verify.width} × {verify.height} pixels")
+                        print(f"   Saved to: {output_path}\n")
+                except rasterio.errors.RasterioIOError:
+                    # File is not a valid GeoTIFF
+                    os.remove(output_path)
+                    raise Exception("Server returned invalid GeoTIFF. Try reducing area size.")
+
+                return output_path
+
+            except requests.exceptions.Timeout:
+                if attempt < max_attempts:
+                    print(f"   ⚠️  MRLC WCS request timed out - retrying in {retry_delay}s...")
+                    time.sleep(retry_delay)
+                    retry_delay *= 2
+                    continue
+                raise Exception("MRLC WCS request timed out. Try reducing area size or check internet connection.")
+            except requests.exceptions.RequestException as e:
+                if attempt < max_attempts:
+                    print(f"   ⚠️  Network error ({e}) - retrying in {retry_delay}s...")
+                    time.sleep(retry_delay)
+                    retry_delay *= 2
+                    continue
+                raise Exception(f"Network error downloading NLCD data: {e}")
     
     def _fetch_tiled(self, lower_left, upper_right, output_path, product):
         """

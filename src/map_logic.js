@@ -1874,7 +1874,7 @@ function displayGISLayer(id, geojsonStr, name, styleInfoStr) {
                 const lineLayerId = `gis-line-${id}-${level}`;
 
                 addContourLevelLayer(sourceId, fillLayerId, lineLayerId, featuresByLevel[level], color);
-                layerIds.push({ sourceId, fillLayerId, lineLayerId });
+                layerIds.push({ sourceId, fillLayerId, lineLayerId, level: Number(level) });
             });
 
             window.gisLayers[id] = { type: 'contour', layerIds: layerIds };
@@ -1986,6 +1986,35 @@ function setGISLayerVisible(id, isVisible) {
     }
 
     console.log(`GIS layer ${id} visibility set to:`, isVisible);
+}
+
+/**
+ * Shows or hides a single dB level within one GIS Upload contour layer,
+ * independent of its other levels - called from Python when a level's own
+ * checkbox (under a contour-type layer row) is toggled. No-op for a
+ * 'flat' layer, which has no levels.
+ * @param {string} id - Layer id
+ * @param {number} level - LEVEL_DB value to toggle
+ * @param {boolean} isVisible
+ */
+function setGISLayerLevelVisible(id, level, isVisible) {
+    const entry = window.gisLayers[id];
+    if (!entry || entry.type !== 'contour') {
+        console.warn("No GIS contour layer found with id:", id);
+        return;
+    }
+
+    const visibility = isVisible ? 'visible' : 'none';
+    const match = entry.layerIds.find(ids => ids.level === Number(level));
+    if (!match) {
+        console.warn(`No level ${level} found on GIS layer:`, id);
+        return;
+    }
+
+    map.setLayoutProperty(match.fillLayerId, 'visibility', visibility);
+    map.setLayoutProperty(match.lineLayerId, 'visibility', visibility);
+
+    console.log(`GIS layer ${id} level ${level} visibility set to:`, isVisible);
 }
 
 // MapLibre has no built-in "script loaded, now call my init function"

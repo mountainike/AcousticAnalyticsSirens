@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QLabel, QLineEdit, QComboBox, QMessageBox, QFileDialog,
     QTabWidget, QFormLayout, QHBoxLayout, QMenu, QSpinBox, QDoubleSpinBox,
     QGroupBox, QFrame, QCheckBox, QDialog, QDialogButtonBox, QListWidget,
-    QListWidgetItem, QSlider, QScrollArea
+    QListWidgetItem, QSlider, QScrollArea, QInputDialog
 )
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -1015,14 +1015,20 @@ class SirenAnalysisApp(QMainWindow):
 
         self.gis_layers_list_widget = QListWidget()
         self.gis_layers_list_widget.setMinimumHeight(160)
-        gis_layout.addWidget(self.gis_layers_list_widget)
+        # Stretch factor 1 so this list - not the trailing status label -
+        # claims all of the dock's leftover height. Previously the list had
+        # no stretch and a trailing addStretch() ate the extra space instead,
+        # leaving the list stuck near its minimum height with its own
+        # internal scrollbar fighting the outer dock's QScrollArea
+        # (_wrap_scrollable) for wheel/drag events - the list's scrollbar
+        # looked like it worked but could never actually reach the last rows.
+        # Reported by Bruce 2026-10-28 as rows getting cut off at the bottom.
+        gis_layout.addWidget(self.gis_layers_list_widget, 1)
 
         self.gis_status_label = QLabel("")
         self.gis_status_label.setWordWrap(True)
         self.gis_status_label.setStyleSheet("padding: 10px; color: #666;")
         gis_layout.addWidget(self.gis_status_label)
-
-        gis_layout.addStretch()
 
         # Persistent GIS Upload layers (imported files + stored past
         # results) - independent of the live per-siren contour display.
@@ -1179,7 +1185,7 @@ class SirenAnalysisApp(QMainWindow):
         dBA_str, dBC_str = '---', '---'
 
         if self.contour_mode == 'individual' and active_siren_id:
-            receivers = self.last_receivers_by_siren.get(active_siren_id)
+            receivers = (self.last_receivers_by_siren or {}).get(active_siren_id)
             if receivers:
                 lats = np.array([r.lat for r in receivers])
                 lons = np.array([r.lon for r in receivers])
@@ -1710,7 +1716,12 @@ class SirenAnalysisApp(QMainWindow):
         
         # Check if calculation was successful
         if not success:
-            # User cancelled or error occurred
+            # User cancelled or error occurred. run_siren_calculation_with_progress
+            # returns None (not {}) for last_receivers_by_siren in this case -
+            # keep it as an empty dict so a later mouse-move over the map
+            # (requestLevelAtPoint -> _get_level_at_point) doesn't crash on
+            # .get() against None.
+            self.last_receivers_by_siren = {}
             self.update_status("Calculation cancelled or failed")
             # Clear any partial contours
             self._call_js_method('clearContours')
@@ -2031,6 +2042,10 @@ class SirenAnalysisApp(QMainWindow):
                     )
                 else:
                     gdf = gpd.read_file(c['geojson_path'])
+                    if c['kind'] == 'gis_layer_contour':
+                        from ContourLogic import strip_interior_holes
+                        gdf = gdf.copy()
+                        gdf['geometry'] = gdf['geometry'].apply(strip_interior_holes)
 
                 self._write_gdf(gdf, export_path, format_key)
                 print(f"✅ Exported: {os.path.basename(export_path)}")
@@ -2731,7 +2746,17 @@ class SirenAnalysisApp(QMainWindow):
             self.gis_layers_list_widget.setItemWidget(item, row_widget)
 
     def _build_gis_layer_row_widget(self, layer):
-        """Builds one layer's row: name, metadata summary, show/hide checkbox, remove button."""
+        """
+        Builds one layer's row: name, metadata summary, show/hide checkbox,
+        remove button - plus, for a contour-type layer, an indented
+        sub-list of per-level checkboxes so an individual dB level can be
+        shown/hidden instead of only "all levels together."
+        """
+        outer_widget = QWidget()
+        outer_layout = QVBoxLayout(outer_widget)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
         widget = QWidget()
         row_layout = QHBoxLayout(widget)
         row_layout.setContentsMargins(4, 2, 4, 2)
@@ -2764,11 +2789,70 @@ class SirenAnalysisApp(QMainWindow):
         text_layout.addWidget(summary_label)
         row_layout.addLayout(text_layout, 1)
 
+        rename_button = QPushButton("Rename")
+        rename_button.clicked.connect(lambda _, lid=layer.id: self._rename_gis_layer(lid))
+        row_layout.addWidget(rename_button)
+
         remove_button = QPushButton("Remove")
         remove_button.clicked.connect(lambda _, lid=layer.id: self._remove_gis_layer(lid))
         row_layout.addWidget(remove_button)
 
-        return widget
+        outer_layout.addWidget(widget)
+
+        if layer.layer_type == 'contour':
+            levels = self._get_contour_layer_levels(layer)
+            if levels:
+                levels_widget = QWidget()
+                levels_layout = QVBoxLayout(levels_widget)
+                levels_layout.setContentsMargins(28, 0, 4, 4)
+                levels_layout.setSpacing(0)
+                for level, color in levels:
+                    level_row = QHBoxLayout()
+                    level_row.setSpacing(4)
+                    level_checkbox = QCheckBox(f"{level:g} dB")
+                    level_checkbox.setChecked(True)
+                    level_checkbox.setStyleSheet("font-size: 11px;")
+                    level_checkbox.stateChanged.connect(
+                        lambda state, lid=layer.id, lvl=level: self._toggle_gis_layer_level_visibility(
+                            lid, lvl, state == Qt.CheckState.Checked.value
+                        )
+                    )
+                    level_row.addWidget(level_checkbox)
+                    if color:
+                        swatch = QLabel()
+                        swatch.setFixedSize(14, 10)
+                        swatch.setStyleSheet(f"background-color: {color}; border: 1px solid #333;")
+                        level_row.addWidget(swatch)
+                    level_row.addStretch()
+                    levels_layout.addLayout(level_row)
+                outer_layout.addWidget(levels_widget)
+
+        return outer_widget
+
+    def _get_contour_layer_levels(self, layer):
+        """
+        Reads a contour-type GISLayer's own GeoJSON file and returns its
+        distinct (LEVEL_DB, COLOR) pairs, sorted ascending, for the Layers
+        dock row's per-level checkboxes. Cheap re-read on every list
+        refresh rather than cached - these files are small and refreshes
+        are infrequent (layer add/remove/visibility toggle).
+        """
+        if not layer.geojson_path or not os.path.exists(layer.geojson_path):
+            return []
+        try:
+            with open(layer.geojson_path, 'r', encoding='utf-8') as f:
+                geojson = json.load(f)
+        except (OSError, ValueError):
+            return []
+
+        levels = {}
+        for feature in geojson.get('features', []):
+            props = feature.get('properties', {}) or {}
+            level = props.get('LEVEL_DB')
+            if level is None:
+                continue
+            levels[float(level)] = props.get('COLOR')
+        return sorted(levels.items())
 
     def _hide_other_gis_layers(self, keep_layer_id):
         """A/B Compare Mode helper: hides every GIS layer except keep_layer_id."""
@@ -2791,6 +2875,10 @@ class SirenAnalysisApp(QMainWindow):
         if self.gis_ab_mode and visible:
             self._refresh_gis_layer_list()
 
+    def _toggle_gis_layer_level_visibility(self, layer_id, level, visible):
+        """Shows/hides one dB level within a contour-type GIS Upload layer, independent of its other levels."""
+        self._call_js_method('setGISLayerLevelVisible', layer_id, level, visible)
+
     def _toggle_gis_ab_mode(self, state):
         """Enables/disables A/B Compare Mode. Turning it on hides every GIS layer as a clean starting point; checking a layer afterward hides whichever one was previously shown."""
         self.gis_ab_mode = (state == Qt.CheckState.Checked.value)
@@ -2803,6 +2891,17 @@ class SirenAnalysisApp(QMainWindow):
             self.update_status("A/B Compare Mode enabled - select one GIS layer at a time.")
         else:
             self.update_status("A/B Compare Mode disabled.")
+
+    def _rename_gis_layer(self, layer_id):
+        """Lets the user give a stored/imported GIS layer a custom display name."""
+        layer = next((l for l in self.gis_layers if l.id == layer_id), None)
+        if layer is None:
+            return
+        new_name, ok = QInputDialog.getText(self, "Rename Layer", "Layer name:", text=layer.name)
+        if ok and new_name.strip():
+            layer.name = new_name.strip()
+            self._refresh_gis_layer_list()
+            self.update_status(f"Renamed layer to '{layer.name}'.")
 
     def _remove_gis_layer(self, layer_id):
         """Removes one GIS Upload layer permanently from the list and the map."""

@@ -345,6 +345,28 @@ def _generate_contour_polygons(
     return features
 
 
+def strip_interior_holes(geom):
+    """
+    Returns geom with any interior rings (holes) dropped - each polygon's
+    exterior boundary only.
+
+    A contour level's polygon can genuinely have holes (e.g. a shielded
+    pocket that never reaches that dB level, fully surrounded by terrain
+    that does) - real and useful when viewing the live/stored contour on
+    the map. But not every downstream GIS tool honors a Polygon's hole
+    subtraction correctly, so on export that same donut shape can render
+    as disconnected ring fragments instead of one filled region. Used by
+    app.py's contour export path only - the stored/displayed GeoJSON that
+    ContourLogic itself writes is untouched. See Bruce's request 2026-10-27.
+    """
+    from shapely.geometry import Polygon, MultiPolygon
+    if geom.geom_type == 'Polygon':
+        return Polygon(geom.exterior)
+    elif geom.geom_type == 'MultiPolygon':
+        return MultiPolygon([Polygon(p.exterior) for p in geom.geoms])
+    return geom
+
+
 def _write_geojson(features: List[Dict[str, Any]], output_path: str):
     """
     Write features to GeoJSON using stdlib json.

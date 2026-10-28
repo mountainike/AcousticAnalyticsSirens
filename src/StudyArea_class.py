@@ -268,7 +268,11 @@ class StudyArea:
                         'crs': src.crs,
                         'bounds': src.bounds,
                         'shape': nlcd_data.shape,
-                        'nodata': 0,
+                        # Was hardcoded to 0 (MRLC WCS's sentinel) - now read
+                        # from the file itself since NLCDFetcher can also
+                        # source landcover from the Source Cooperative COG,
+                        # whose nodata sentinel is 250, not 0.
+                        'nodata': src.nodata,
                         'resolution': src.res,
                         'file_path': nlcd_path
                     }
@@ -282,7 +286,37 @@ class StudyArea:
             
         except Exception as e:
             print(f"   ❌ Failed to load impedance: {e}")
-            raise
+            if 'ELV' in self.rasters:
+                print(f"   ⚠️  Falling back to a uniform default ground impedance "
+                      f"(value={default_value}) for this run - land-cover-based "
+                      f"impedance will be unavailable until the MRLC service "
+                      f"responds again.")
+                self._fallback_uniform_impedance_raster(raster_key, default_value)
+            else:
+                # No elevation grid to borrow for the fallback's shape/transform -
+                # nothing to build it from, so there's no safe default to fall
+                # back to.
+                raise
+
+    def _fallback_uniform_impedance_raster(self, raster_key, default_value):
+        """
+        Fills self.rasters[raster_key] with a uniform default-impedance
+        raster on the elevation grid, used when the live NLCD fetch fails
+        (e.g. MRLC WCS outage) so the calculation can still proceed instead
+        of aborting outright. See _init_impedance_raster's except clause.
+        """
+        elv = self.rasters['ELV']
+        self.rasters[raster_key] = {
+            'data': np.full(elv['shape'], default_value, dtype=np.float32),
+            'transform': elv['transform'],
+            'crs': elv['crs'],
+            'bounds': elv['bounds'],
+            'shape': elv['shape'],
+            'nodata': default_value,
+            'resolution': elv['resolution'],
+            'file_path': None,
+            'is_fallback': True,
+        }
 
     def ensure_nord2000_impedance_raster(self):
         """
