@@ -98,8 +98,15 @@ class NLCDFetcher:
     # Rico isn't covered there, so PR landcover still goes through the WCS
     # path below. See TODO.txt's original "switch to a COG" item
     # (2026-09-11) and the outage that prompted actually doing it
-    # (2026-10-28) for the full backstory.
-    SOURCE_COOP_LANDCOVER_URL = "https://s3-west.nrp-nautilus.io/public-land-cover/nlcd/nlcd-2021-cog.tif"
+    # (2026-10-28) for the full backstory. Defaults to the newest available
+    # year (2025) - the same mirror also has 1985, 1990, 1994, 1996, 1998,
+    # 2000, 2005, 2010, then annual 2015-2025 (confirmed live, one file per
+    # year at this same naming pattern), but there's no way yet to pick a
+    # different one - see TODO.txt ("Let the user pick which NLCD year...").
+    SOURCE_COOP_LANDCOVER_YEAR = 2025
+    SOURCE_COOP_LANDCOVER_URL = (
+        f"https://s3-west.nrp-nautilus.io/public-land-cover/nlcd/nlcd-{SOURCE_COOP_LANDCOVER_YEAR}-cog.tif"
+    )
 
     def __init__(self, cache_dir='tiffFiles', max_workers=5):
         """
@@ -223,7 +230,7 @@ class NLCDFetcher:
         and reading the local file afterward sidesteps that GDAL-specific
         TLS quirk entirely without weakening certificate verification.
         """
-        full_path = self.cache_dir / '_nlcd_source_coop' / 'nlcd-2021-landcover-conus.tif'
+        full_path = self.cache_dir / '_nlcd_source_coop' / f'nlcd-{self.SOURCE_COOP_LANDCOVER_YEAR}-landcover-conus.tif'
         full_path.parent.mkdir(exist_ok=True)
 
         if full_path.exists():
@@ -232,8 +239,8 @@ class NLCDFetcher:
         tmp_path = full_path.with_suffix('.tif.part')
         url = self.SOURCE_COOP_LANDCOVER_URL
 
-        print(f"Fetching the full CONUS NLCD landcover COG from Source Cooperative")
-        print(f"(one-time download, ~1.4GB - every AOI after this is a fast local crop, no network call)...")
+        print(f"Fetching the full CONUS NLCD {self.SOURCE_COOP_LANDCOVER_YEAR} landcover COG from Source Cooperative")
+        print(f"(one-time download, ~1.5GB - every AOI after this is a fast local crop, no network call)...")
 
         max_attempts = 3
         retry_delay = 10  # seconds, doubles each retry

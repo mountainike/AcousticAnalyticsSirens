@@ -1,0 +1,8 @@
+{
+"type": "FeatureCollection",
+"name": "Sirens",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+"features": [
+{ "type": "Feature", "properties": { "name": "Site 214", "type": "ASC_T-121", "height_ft": 50, "height_m": 15.24, "latitude": 39.32618, "longitude": -75.47498 }, "geometry": { "type": "Point", "coordinates": [ -75.47498, 39.32618 ] } }
+]
+}

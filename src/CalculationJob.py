@@ -246,6 +246,24 @@ class CalculationJob:
         self._siren_callback = siren_callback
         self._point_callback = point_callback
 
+        # One id for this whole run, generated up front so _generate_contours()
+        # can stamp it into every contour filename it writes (see that
+        # method) and save_metadata() can reuse the same id rather than
+        # minting a second one - keeps a run's metadata file and its
+        # contour file(s) sharing one filename suffix, and more importantly
+        # stops two different runs for the same siren/mode/metric (e.g. the
+        # same siren recalculated under different Nord2000 lapse-rate
+        # settings) from silently overwriting each other's contour file on
+        # disk, which is what used to happen: _generate_contours() named
+        # files purely by siren+metric with no run-specific component, so
+        # "Store Current Result" afterward was storing a path into a file
+        # that a later run could - and did - overwrite out from under it.
+        # Reported by Bruce 2026-10-28: three stored Nord2000 lapse-rate
+        # layers (positive/negative/zero) all exported identical to
+        # whichever run had been calculated last.
+        import uuid
+        self.calc_id = str(uuid.uuid4())
+
         mode = self.parameters.get('contour_mode', 'individual')
         
         # Execute calculations based on mode
@@ -319,8 +337,10 @@ class CalculationJob:
         import platform
         import sys
 
-        # Generate unique calculation ID
-        calc_id = str(uuid.uuid4())
+        # Reuse the id execute() generated up front (shared with the
+        # contour filenames _generate_contours() just wrote) rather than
+        # minting a fresh, unrelated one here.
+        calc_id = getattr(self, 'calc_id', None) or str(uuid.uuid4())
         timestamp = datetime.now().isoformat()
 
         metadata = {
@@ -595,9 +615,16 @@ class CalculationJob:
         level_colors = self.parameters.get('level_colors')
         metric = self.parameters.get('metric', 'dBC')
         output_dir = self.parameters.get('output_dir', 'contours')
-        
+
         os.makedirs(output_dir, exist_ok=True)
-        
+
+        # Stamps every file this run writes with the same id save_metadata()
+        # uses (self.calc_id, set in execute()) - see execute()'s comment
+        # for why: without a run-unique component, re-running the same
+        # siren/mode/metric combo (e.g. a different Nord2000 lapse rate)
+        # silently overwrote the previous run's contour file.
+        run_suffix = getattr(self, 'calc_id', '')[:8] or 'norunid'
+
         if mode == 'individual':
             # Use the per-siren receiver mapping
             for siren in self.siren_list:
@@ -618,7 +645,7 @@ class CalculationJob:
                 
                 # Generate filename
                 safe_name = siren.name.replace(' ', '_').replace('/', '_')
-                output_path = os.path.join(output_dir, f"{safe_name}_{metric}.geojson")
+                output_path = os.path.join(output_dir, f"{safe_name}_{metric}_{run_suffix}.geojson")
                 
                 # Create contour
                 contour = create_contour(
@@ -645,7 +672,7 @@ class CalculationJob:
                 print(f"  ⚠️  No grid receivers, skipping contour generation")
                 return
             
-            output_path = os.path.join(output_dir, f"combined_{metric}.geojson")
+            output_path = os.path.join(output_dir, f"combined_{metric}_{run_suffix}.geojson")
 
             self.combined_contour = create_contour(
                 receivers=grid_receivers,
@@ -664,7 +691,7 @@ class CalculationJob:
             # user chose to display, so it always gets its own dedicated
             # contour generated from the same receiver grid - see
             # FEMA_vector_analysis.py's load_acoustic_contour_from_geojson().
-            fema_output_path = os.path.join(output_dir, f"combined_fema_{metric}.geojson")
+            fema_output_path = os.path.join(output_dir, f"combined_fema_{metric}_{run_suffix}.geojson")
 
             self.fema_contour = create_contour(
                 receivers=grid_receivers,
