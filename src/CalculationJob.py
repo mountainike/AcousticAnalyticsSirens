@@ -59,13 +59,13 @@ class _FlatReferenceStudyArea:
         # Only used for 'key in study_area.rasters' membership checks.
         self.rasters = {'ELV': {}, 'IMP': {}, 'IMP_NORD2000': {}}
 
-    def get_value_at_point(self, lat, lon, key):
+    def get_value_at_point(self, lat, lon, key, interpolate=False):
         return self.flat_elevation_m
 
-    def batch_sample_points(self, coords, key):
+    def batch_sample_points(self, coords, key, interpolate=False):
         return np.full(len(coords), self.flat_elevation_m)
 
-    def batch_line_samples(self, src, receiver_tuples, n_samples, key):
+    def batch_line_samples(self, src, receiver_tuples, n_samples, key, interpolate=False):
         n = len(receiver_tuples)
         if key == 'ELV':
             return np.full((n, n_samples), self.flat_elevation_m)
@@ -1244,5 +1244,5 @@ class CalculationJob:
         local relief and ground type between siren and the validation
         point are idealized away, not the site's general elevation.
         """
-        siren_ground_elev = self.study_area.get_value_at_point(siren.lat, siren.lng, 'ELV')
+        siren_ground_elev = self.study_area.get_value_at_point(siren.lat, siren.lng, 'ELV', interpolate=True)
         return _FlatReferenceStudyArea(siren_ground_elev)

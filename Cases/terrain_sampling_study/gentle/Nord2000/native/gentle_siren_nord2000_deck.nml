@@ -1,0 +1,21 @@
+&NORD2000_RUN
+  n_receivers = 1
+  n_samples = 100
+  nfreq = 27
+  freq = 25.0d0, 31.5d0, 40.0d0, 50.0d0, 63.0d0, 80.0d0, 100.0d0, 125.0d0, 160.0d0, 200.0d0, 250.0d0, 315.0d0, 400.0d0, 500.0d0, 630.0d0, 800.0d0, 1000.0d0, 1250.0d0, 1600.0d0, 2000.0d0, 2500.0d0, 3150.0d0, 4000.0d0, 5000.0d0, 6300.0d0, 8000.0d0, 10000.0d0, 0.0d0, 0.0d0, 0.0d0
+  src_height_agl = 15.24d0
+  t0 = 20.0d0
+  z0 = 0.1d0
+  dtdz = 0.0d0
+  cv2 = 0.12d0
+  ct2 = 0.008d0
+  sdtdz = 0.0d0
+  su = 0.0d0
+  tree_density = 0.0d0
+  tree_radius = 0.0d0
+  tree_height = 0.0d0
+  wind_speed_ms = 0.0d0
+  wind_from_deg = 0.0d0
+  terrain_file = 'Cases/terrain_sampling_study\gentle\Nord2000\native\gentle_siren_nord2000_terrain.bin'
+  results_file = 'Cases/terrain_sampling_study\gentle\Nord2000\native\gentle_siren_nord2000_results.bin'
+/

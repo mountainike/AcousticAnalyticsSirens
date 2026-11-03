@@ -154,7 +154,7 @@ class PropagationPaths:
         # ===== SOURCE ELEVATION =====
         # Get ground elevation at source location (single point lookup)
         self.source_ground_elev = self.study_area.get_value_at_point(
-            self.source.lat, self.source.lng, 'ELV'
+            self.source.lat, self.source.lng, 'ELV', interpolate=True
         )
         
         # Calculate source height above mean sea level
@@ -164,7 +164,7 @@ class PropagationPaths:
         # Get ground elevations for ALL receivers at once (vectorized)
         receiver_coords = [(r.lat, r.lon) for r in self.receivers]
         self.receiver_ground_elevs = self.study_area.batch_sample_points(
-            receiver_coords, 'ELV'
+            receiver_coords, 'ELV', interpolate=True
         )
         
         # Calculate receiver heights above mean sea level (vectorized)
@@ -254,7 +254,7 @@ class PropagationPaths:
         # Sample terrain elevation along ALL paths at once
         if 'ELV' in self.study_area.rasters:
             self.elevation_samples = self.study_area.batch_line_samples(
-                src, receiver_tuples, self.n_samples, 'ELV'
+                src, receiver_tuples, self.n_samples, 'ELV', interpolate=True
             )
             print(f"    ✅ Elevation samples: {self.elevation_samples.shape}")
             

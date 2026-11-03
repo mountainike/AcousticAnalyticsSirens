@@ -606,21 +606,33 @@ class StudyArea:
             raise ValueError(f"Raster '{raster_key}' not loaded")
             
         raster = self.rasters[raster_key]
-        
-        # Convert geographic coordinates to pixel coordinates (returns floats)
-        row, col = rowcol(raster['transform'], lon, lat)
-        
+
         if not interpolate:
-            # Nearest neighbor
+            # Nearest neighbor - rowcol()'s default op is math.floor, which
+            # is what this has always used.
+            row, col = rowcol(raster['transform'], lon, lat)
             row_int, col_int = int(round(row)), int(round(col))
-            
-            if (0 <= row_int < raster['shape'][0] and 
+
+            if (0 <= row_int < raster['shape'][0] and
                 0 <= col_int < raster['shape'][1]):
                 return float(raster['data'][row_int, col_int])
             else:
                 return raster['nodata'] if raster['nodata'] is not None else np.nan
         else:
-            # Bilinear interpolation
+            # Bilinear interpolation needs the true fractional pixel
+            # position - rowcol()'s default floors it first, which would
+            # silently zero out both interpolation weights and degenerate
+            # this into nearest-neighbor (found 2026-10-31: that's exactly
+            # what this branch had been doing). op=lambda x: x disables the
+            # flooring, but rowcol() is corner-based - integer row/col land
+            # on pixel corners, not centers, so pixel (0,0)'s center comes
+            # back as (0.5, 0.5), not (0,0). The data array's indices are
+            # pixel centers, so subtract 0.5 to re-base onto the same grid
+            # _bilinear_interpolate()'s floor/weight math assumes (found
+            # 2026-11-02: without this, the whole interpolated surface was
+            # shifted half a pixel diagonally - confirmed on a synthetic
+            # tilted-plane raster, exact recovery only after the -0.5 shift).
+            row, col = rowcol(raster['transform'], lon, lat, op=lambda x: x - 0.5)
             return self._bilinear_interpolate(raster, row, col)
     
     def _bilinear_interpolate(self, raster, row, col):
@@ -671,6 +683,46 @@ class StudyArea:
         
         return float(value)
 
+    def _bilinear_interpolate_array(self, data, rows_f, cols_f, nodata):
+        """
+        Vectorized bilinear interpolation for arrays of fractional row/col
+        coordinates - same corner-weighting math as _bilinear_interpolate()
+        above, just applied to a whole array of sample points at once
+        instead of one point at a time. Returns nodata wherever any of the
+        4 surrounding pixels is out of bounds or itself nodata.
+        """
+        h, w = data.shape
+        row0 = np.floor(rows_f).astype(int)
+        col0 = np.floor(cols_f).astype(int)
+        row1 = row0 + 1
+        col1 = col0 + 1
+
+        in_bounds = (row0 >= 0) & (row1 < h) & (col0 >= 0) & (col1 < w)
+
+        out = np.full(rows_f.shape, nodata, dtype=np.float64)
+        if not np.any(in_bounds):
+            return out
+
+        r0, r1 = row0[in_bounds], row1[in_bounds]
+        c0, c1 = col0[in_bounds], col1[in_bounds]
+        row_weight = rows_f[in_bounds] - r0
+        col_weight = cols_f[in_bounds] - c0
+
+        v00 = data[r0, c0]; v01 = data[r0, c1]
+        v10 = data[r1, c0]; v11 = data[r1, c1]
+
+        if nodata is not None and not (isinstance(nodata, float) and np.isnan(nodata)):
+            corner_nodata = (v00 == nodata) | (v01 == nodata) | (v10 == nodata) | (v11 == nodata)
+        else:
+            corner_nodata = np.isnan(v00) | np.isnan(v01) | np.isnan(v10) | np.isnan(v11)
+
+        v0 = v00 * (1 - col_weight) + v01 * col_weight
+        v1 = v10 * (1 - col_weight) + v11 * col_weight
+        value = v0 * (1 - row_weight) + v1 * row_weight
+
+        out[in_bounds] = np.where(corner_nodata, nodata, value)
+        return out
+
     def batch_sample_points(self, points, raster_key='ELV', interpolate=False):
         """
         Sample multiple points at once from a raster (vectorized operation).
@@ -691,29 +743,32 @@ class StudyArea:
         points_array = np.array(points)
         lats = points_array[:, 0]
         lons = points_array[:, 1]
-        
-        rows, cols = rowcol(raster['transform'], lons, lats)
-        
+
         n_points = len(points)
         samples = np.full(n_points, raster['nodata'] if raster['nodata'] is not None else np.nan)
-        
+
         if not interpolate:
-            # Nearest neighbor
+            # Nearest neighbor - default-floored rowcol() is fine here.
+            rows, cols = rowcol(raster['transform'], lons, lats)
             rows_int = np.round(rows).astype(int)
             cols_int = np.round(cols).astype(int)
-            
-            valid_mask = ((rows_int >= 0) & (rows_int < raster['shape'][0]) & 
+
+            valid_mask = ((rows_int >= 0) & (rows_int < raster['shape'][0]) &
                           (cols_int >= 0) & (cols_int < raster['shape'][1]))
-            
+
             valid_rows = rows_int[valid_mask]
             valid_cols = cols_int[valid_mask]
-            
+
             samples[valid_mask] = raster['data'][valid_rows, valid_cols]
         else:
-            # Bilinear interpolation
+            # Bilinear needs true fractional, pixel-center-based row/col -
+            # see get_value_at_point for why op=lambda x: x - 0.5 is
+            # required here (2026-10-31 flooring fix, 2026-11-02 half-pixel
+            # center-vs-corner fix).
+            rows, cols = rowcol(raster['transform'], lons, lats, op=lambda x: x - 0.5)
             for i in range(n_points):
                 samples[i] = self._bilinear_interpolate(raster, rows[i], cols[i])
-        
+
         return samples
     
     def get_values_along_line(self, start_lat, start_lon, end_lat, end_lon, 
@@ -738,26 +793,29 @@ class StudyArea:
         
         lons = np.linspace(start_lon, end_lon, num_samples)
         lats = np.linspace(start_lat, end_lat, num_samples)
-        
-        rows, cols = rowcol(raster['transform'], lons, lats)
-        
+
         samples = np.full(num_samples, raster['nodata'] if raster['nodata'] is not None else np.nan)
-        
+
         if not interpolate:
-            # Nearest neighbor
+            # Nearest neighbor - default-floored rowcol() is fine here.
+            rows, cols = rowcol(raster['transform'], lons, lats)
             rows_int = np.round(rows).astype(int)
             cols_int = np.round(cols).astype(int)
-            
+
             for i in range(num_samples):
                 row, col = rows_int[i], cols_int[i]
-                if (0 <= row < raster['shape'][0] and 
+                if (0 <= row < raster['shape'][0] and
                     0 <= col < raster['shape'][1]):
                     samples[i] = raster['data'][row, col]
         else:
-            # Bilinear interpolation
+            # Bilinear needs true fractional, pixel-center-based row/col -
+            # see get_value_at_point for why op=lambda x: x - 0.5 is
+            # required here (2026-10-31 flooring fix, 2026-11-02 half-pixel
+            # center-vs-corner fix).
+            rows, cols = rowcol(raster['transform'], lons, lats, op=lambda x: x - 0.5)
             for i in range(num_samples):
                 samples[i] = self._bilinear_interpolate(raster, rows[i], cols[i])
-                
+
         return samples
 
     def line_samples(self, src, rec, num_samples, raster_key='IMP', interpolate=False):
@@ -786,78 +844,99 @@ class StudyArea:
         t = np.linspace(0, 1, num_samples)
         lats = src[0] + t * (rec[0] - src[0])
         lons = src[1] + t * (rec[1] - src[1])
-        
-        # Convert to pixel coordinates
-        rows, cols = rowcol(transform, lons, lats)
-        
+
         # Sample
         samples = np.full(num_samples, nodata, dtype=np.float64)
-        
+
         if not interpolate:
-            # Nearest neighbor
+            # Nearest neighbor - default-floored rowcol() is fine here.
+            rows, cols = rowcol(transform, lons, lats)
             for i in range(num_samples):
                 row = int(round(rows[i]))
                 col = int(round(cols[i]))
-                if (0 <= row < raster['shape'][0] and 
+                if (0 <= row < raster['shape'][0] and
                     0 <= col < raster['shape'][1]):
                     samples[i] = raster['data'][row, col]
         else:
-            # Bilinear interpolation
+            # Bilinear needs true fractional, pixel-center-based row/col -
+            # see get_value_at_point for why op=lambda x: x - 0.5 is
+            # required here (2026-10-31 flooring fix, 2026-11-02 half-pixel
+            # center-vs-corner fix).
+            rows, cols = rowcol(transform, lons, lats, op=lambda x: x - 0.5)
             for i in range(num_samples):
                 samples[i] = self._bilinear_interpolate(raster, rows[i], cols[i])
-                
+
         return samples
     
-    def batch_line_samples(self, src, receivers, num_samples, raster_key='IMP'):
+    def batch_line_samples(self, src, receivers, num_samples, raster_key='IMP', interpolate=False):
         """
         FULLY VECTORIZED: Sample lines from one source to many receivers simultaneously.
-        
+
         Args:
             src: Source position tuple (lat, lon, z_agl)
             receivers: List/array of receiver positions
             num_samples: Fixed number of samples per line
             raster_key: Which raster to sample
-            
+            interpolate: If True, bilinear; if False (default), nearest-
+                neighbor. Elevation callers pass True - terrain is a
+                genuinely continuous field, and nearest-neighbor makes
+                results sensitive to the DEM's arbitrary pixel grid
+                alignment, not just real geometry (demonstrated directly:
+                Cases/terrain_sampling_study/, a 5m/half-pixel grid shift
+                alone moved contour area up to 4.3% near real relief).
+                NLCD-derived rasters (IMP, IMP_NORD2000) stay nearest-
+                neighbor - land cover is categorical, so blending across a
+                class boundary isn't physically meaningful - see Bruce's
+                2026-10-30 decision.
+
         Returns:
             np.ndarray: Array of shape (n_receivers, num_samples)
         """
         if raster_key not in self.rasters:
             raise ValueError(f"Raster '{raster_key}' not loaded")
-        
+
         raster = self.rasters[raster_key]
         data = raster['data']
         transform = raster['transform']
         nodata = raster['nodata'] if raster['nodata'] is not None else np.nan
-        
+
         receivers = np.array(receivers)
         n_receivers = len(receivers)
-        
+
         # Create interpolation parameter
         t = np.linspace(0, 1, num_samples)
-        
+
         # Broadcast to create ALL interpolated points
         lons = src[1] + (receivers[:, 1:2] - src[1]) * t[np.newaxis, :]
         lats = src[0] + (receivers[:, 0:1] - src[0]) * t[np.newaxis, :]
-        
+
         # Flatten for coordinate conversion
         lons_flat = lons.ravel()
         lats_flat = lats.ravel()
-        
-        # Convert ALL coordinates at once
-        rows, cols = rowcol(transform, lons_flat, lats_flat)
-        
-        # Vectorized bounds checking
-        valid_mask = ((rows >= 0) & (rows < data.shape[0]) & 
-                      (cols >= 0) & (cols < data.shape[1]))
-        
-        # Initialize with nodata
-        samples_flat = np.full(len(rows), nodata, dtype=np.float64)
-        
-        # Sample all valid points
-        valid_rows = rows[valid_mask].astype(int)
-        valid_cols = cols[valid_mask].astype(int)
-        samples_flat[valid_mask] = data[valid_rows, valid_cols]
-        
+
+        if interpolate:
+            # Bilinear needs true fractional, pixel-center-based row/col -
+            # see get_value_at_point for why op=lambda x: x - 0.5 is
+            # required here (2026-10-31 flooring fix, 2026-11-02 half-pixel
+            # center-vs-corner fix).
+            rows_f, cols_f = rowcol(transform, lons_flat, lats_flat, op=lambda x: x - 0.5)
+            samples_flat = self._bilinear_interpolate_array(data, np.asarray(rows_f), np.asarray(cols_f), nodata)
+        else:
+            # Convert ALL coordinates at once
+            rows, cols = rowcol(transform, lons_flat, lats_flat)
+
+            # Vectorized bounds checking
+            valid_mask = ((rows >= 0) & (rows < data.shape[0]) &
+                          (cols >= 0) & (cols < data.shape[1]))
+
+            # Initialize with nodata
+            samples_flat = np.full(len(rows), nodata, dtype=np.float64)
+
+            # Sample all valid points
+            valid_rows = rows[valid_mask].astype(int)
+            valid_cols = cols[valid_mask].astype(int)
+            samples_flat[valid_mask] = data[valid_rows, valid_cols]
+
         # Reshape to (n_receivers, num_samples)
         return samples_flat.reshape(n_receivers, num_samples)
 
@@ -928,21 +1007,30 @@ class StudyArea:
 
         raster = self.rasters[raster_key]
         nodata = raster['nodata'] if raster['nodata'] is not None else np.nan
-        rows, cols = rowcol(raster['transform'], lons_flat, lats_flat)
-        rows = np.asarray(rows)
-        cols = np.asarray(cols)
-
-        samples_flat = np.full(rows.shape, nodata, dtype=np.float64)
 
         if not interpolate:
+            # Nearest neighbor - default-floored rowcol() is fine here.
+            rows, cols = rowcol(raster['transform'], lons_flat, lats_flat)
+            rows = np.asarray(rows); cols = np.asarray(cols)
+            samples_flat = np.full(rows.shape, nodata, dtype=np.float64)
             rows_int = np.round(rows).astype(int)
             cols_int = np.round(cols).astype(int)
             valid = ((rows_int >= 0) & (rows_int < raster['shape'][0]) &
                       (cols_int >= 0) & (cols_int < raster['shape'][1]))
             samples_flat[valid] = raster['data'][rows_int[valid], cols_int[valid]]
         else:
-            for i in range(len(rows)):
-                samples_flat[i] = self._bilinear_interpolate(raster, rows[i], cols[i])
+            # Bilinear needs true fractional, pixel-center-based row/col -
+            # see get_value_at_point for why op=lambda x: x - 0.5 is
+            # required here. This branch is the one precompute_foliage()
+            # actually calls with interpolate=True - found 2026-10-31 that
+            # it had been silently degenerating to nearest-neighbor the
+            # same way (foliage path-length results from before that fix
+            # used nearest-neighbor despite asking for bilinear), and found
+            # 2026-11-02 that even after that fix it was still off by a
+            # half-pixel center-vs-corner shift until the -0.5 was added.
+            rows, cols = rowcol(raster['transform'], lons_flat, lats_flat, op=lambda x: x - 0.5)
+            rows = np.asarray(rows); cols = np.asarray(cols)
+            samples_flat = self._bilinear_interpolate_array(raster['data'], rows, cols, nodata)
 
         return samples_flat.reshape(n_paths, n_steps)
 
