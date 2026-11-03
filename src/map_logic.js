@@ -1200,7 +1200,9 @@ function addContourLevelLayer(sourceId, fillLayerId, lineLayerId, features, colo
         id: lineLayerId,
         type: 'line',
         source: sourceId,
-        paint: { 'line-color': color, 'line-width': 1, 'line-opacity': DEFAULT_CONTOUR_ALPHA }
+        // Thick, mostly-solid outline - matches the flat GIS-layer look
+        // (displayGISLayer's 'flat' branch) that imported contours use.
+        paint: { 'line-color': color, 'line-width': 3, 'line-opacity': 0.8 }
     });
 }
 
