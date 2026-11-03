@@ -462,6 +462,37 @@ class Contour:
         if self.exists():
             os.remove(self.file_path)
     
+    def to_dict(self) -> Dict[str, Any]:
+        """
+        Serialize to a dictionary for case-file storage. Stores the "recipe"
+        (file path and metadata) rather than the geometry itself, which stays
+        in the GeoJSON file at file_path - see from_dict().
+        """
+        return {
+            'file_path': self.file_path,
+            'siren_id': self.siren_id,
+            'siren_name': self.siren_name,
+            'contour_levels': self.contour_levels,
+            'contour_type': self.contour_type,
+            'metric': self.metric,
+            'num_receivers': self.num_receivers,
+            'num_features': self.num_features,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'Contour':
+        """Restore a Contour saved by to_dict() (e.g. from a case file)."""
+        return cls(
+            file_path=data['file_path'],
+            siren_id=data.get('siren_id'),
+            siren_name=data.get('siren_name'),
+            contour_levels=data.get('contour_levels'),
+            contour_type=data.get('contour_type', 'individual'),
+            metric=data.get('metric', 'dBC'),
+            num_receivers=data.get('num_receivers', 0),
+            num_features=data.get('num_features', 0),
+        )
+
     def __repr__(self) -> str:
         """String representation."""
         return (f"Contour(siren='{self.siren_name}', metric={self.metric}, "

@@ -3403,10 +3403,18 @@ class SirenAnalysisApp(QMainWindow):
         # Load combined contour if it exists in the case file
         combined_contours_data = case_data.get("combined_contours", [])
         if combined_contours_data:
-            from CombinedContourClass import CombinedContour
-            # Restore the first (and only) combined contour
-            self.combined_contour = CombinedContour.from_dict(combined_contours_data[0])
-            print(f"Restored combined contour: {self.combined_contour.name}")
+            from ContourLogic import Contour
+            # Restore the first (and only) combined contour. self.combined_contour
+            # is always a ContourLogic.Contour in this app (that's what
+            # CalculationJob.combined_contour actually is - see create_contour()
+            # in CalculationJob._generate_contours) - not CombinedContourClass's
+            # CombinedContour, which to_dict()/from_dict() here used to round-trip
+            # through instead, a mismatch that broke saving entirely ('Contour'
+            # object has no attribute 'to_dict') and would have broken loading
+            # too (CombinedContour has no .file_path/.exists(), both used right
+            # below and in _create_stored_layer).
+            self.combined_contour = Contour.from_dict(combined_contours_data[0])
+            print(f"Restored combined contour: {self.combined_contour.siren_name}")
         else:
             self.combined_contour = None
 
@@ -3487,7 +3495,7 @@ class SirenAnalysisApp(QMainWindow):
         
         if contour_mode in ['combined_max', 'combined_sum']:
             # Check for combined contour
-            combined_path = self.combined_contour.contour_file_path
+            combined_path = self.combined_contour.file_path
             if os.path.exists(combined_path):
                 print(f"Found cached combined contour: {combined_path}")
                 self._load_and_send_contours_to_map(combined_path, None)
