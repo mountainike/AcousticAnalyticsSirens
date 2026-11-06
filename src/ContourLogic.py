@@ -14,7 +14,7 @@ import numpy as np
 from scipy.interpolate import LinearNDInterpolator
 from skimage import measure
 from shapely.geometry import Polygon, MultiPolygon, mapping
-from shapely.ops import transform, unary_union
+from shapely.ops import transform, unary_union, orient
 import pyproj
 from pyproj import Transformer, CRS
 import fiona
@@ -31,7 +31,8 @@ def generate_contour_from_receivers(
     metric: str = 'dBC',
     resolution_m: float = 20.0,
     buffer_m: float = 100.0,
-    level_colors: Dict[float, str] = None
+    level_colors: Dict[float, str] = None,
+    min_feature_area_m2: float = None
 ) -> List[Dict[str, Any]]:
     """
     Generate acoustic contours from a list of Receiver objects.
@@ -49,6 +50,8 @@ def generate_contour_from_receivers(
         level_colors: Optional {level: hex_color} mapping. When provided, each
             feature's properties include a 'COLOR' value for the map to render
             directly instead of recomputing a color from the level.
+        min_feature_area_m2: Drop islands/fill holes smaller than this
+            (square meters) via filter_small_features. None/0 disables.
 
     Returns:
         List of GeoJSON-compatible feature dictionaries with geometry and properties
@@ -106,7 +109,8 @@ def generate_contour_from_receivers(
         grid_z=interpolated_z,
         levels=contour_levels,
         utm_crs=utm_crs,
-        level_colors=level_colors
+        level_colors=level_colors,
+        min_feature_area_m2=min_feature_area_m2
     )
     
     # 4. Write to GeoJSON
@@ -203,27 +207,123 @@ def _interpolate_to_utm_grid(
     return utm_grid_x, utm_grid_y, interpolated_z, utm_crs
 
 
+def _assemble_nested_polygons(utm_polygons: List[Polygon]) -> List[Any]:
+    """
+    Assembles raw per-ring polygons (one per skimage.measure.find_contours
+    boundary) into correctly nested fill/hole/island geometry, to
+    arbitrary nesting depth - a "bullseye of bullseyes" (ring, hole,
+    island, hole again, island again, ...) is handled the same as a plain
+    donut, not just a single level of holes.
+
+    Each ring winds CCW for a fill boundary and CW for a hole boundary,
+    alternating with nesting depth (standard GIS/OGC exterior-vs-hole
+    convention - skimage's marching-squares output follows it too). The
+    previous version of this logic ignored that and did one flat
+    poly_i.contains(poly_j) pass: anything nested two levels deep (an
+    island inside a hole) got silently absorbed into the hole by the
+    Polygon(...).buffer(0) topology repair instead of surviving as its
+    own feature - the net area came out right, but the island itself
+    just vanished. Fixed here by building an explicit containment tree
+    (each ring's parent = the smallest ring that contains it, i.e. its
+    immediate/tightest parent, not just any ancestor) and assembling it
+    recursively: a node's polygon is its own exterior with its direct
+    children's exteriors punched out as holes, unioned with its
+    grandchildren's (recursively assembled) polygons - the next fill
+    layer back in, one level further down. See Bruce's bullseye question,
+    2026-11-04.
+
+    Args:
+        utm_polygons: Flat list of shapely Polygons, one per raw contour
+            ring (already buffer(0)-repaired), in UTM meters.
+
+    Returns:
+        List of shapely Polygon/MultiPolygon pieces, one per depth-0
+        (top-level) ring, each already incorporating its own nested
+        holes/islands/sub-holes to whatever depth the data has.
+    """
+    n = len(utm_polygons)
+    if n == 0:
+        return []
+
+    # A ring's immediate parent is the smallest ring that contains it:
+    # scanning outward from the smallest ring, the first containing ring
+    # found is always the tightest one, never a grandparent.
+    order = sorted(range(n), key=lambda i: utm_polygons[i].area)
+    parent: List[Any] = [None] * n
+    children: Dict[int, List[int]] = {i: [] for i in range(n)}
+    for rank, i in enumerate(order):
+        for j in order[rank + 1:]:
+            if utm_polygons[j].contains(utm_polygons[i]):
+                parent[i] = j
+                children[j].append(i)
+                break
+
+    def depth(i: int) -> int:
+        d = 0
+        while parent[i] is not None:
+            i = parent[i]
+            d += 1
+        return d
+
+    # Sanity check only, never fatal - the containment tree above (areas +
+    # spatial contains()) is authoritative regardless. A buffer(0) repair
+    # can rarely leave a ring's winding not matching the textbook
+    # convention; if so this just notes it rather than silently trusting
+    # winding over the actual computed nesting.
+    for i in range(n):
+        expected_ccw = (depth(i) % 2 == 0)
+        if utm_polygons[i].exterior.is_ccw != expected_ccw:
+            print(f"    Note: contour ring at nesting depth {depth(i)} has unexpected "
+                  f"winding ({'CCW' if utm_polygons[i].exterior.is_ccw else 'CW'}) - "
+                  f"using computed depth, not winding, to classify it.")
+
+    def assemble(i: int):
+        node = utm_polygons[i]
+        direct_children = children[i]
+        if direct_children:
+            holes = [utm_polygons[c].exterior.coords[:-1] for c in direct_children]
+            poly = Polygon(node.exterior.coords, holes=holes).buffer(0)
+        else:
+            poly = node
+        islands = [assemble(grandchild) for c in direct_children for grandchild in children[c]]
+        if islands:
+            poly = unary_union([poly] + islands)
+        return poly
+
+    results = []
+    for i in range(n):
+        if parent[i] is not None:
+            continue  # not a top-level ring - handled as part of its root's recursive assembly
+        piece = assemble(i)
+        if piece.is_valid and not piece.is_empty:
+            results.append(piece)
+    return results
+
+
 def _generate_contour_polygons(
     grid_x: np.ndarray,
     grid_y: np.ndarray,
     grid_z: np.ndarray,
     levels: List[float],
     utm_crs: CRS,
-    level_colors: Dict[float, str] = None
+    level_colors: Dict[float, str] = None,
+    min_feature_area_m2: float = None
 ) -> List[Dict[str, Any]]:
     """
     Generate filled contour polygons from interpolated grid.
-    
+
     Creates polygons for each contour level, properly handles holes,
     and transforms to WGS84 coordinates.
-    
+
     Args:
         grid_x: 2D array of UTM x-coordinates
         grid_y: 2D array of UTM y-coordinates
         grid_z: 2D array of interpolated values
         levels: Contour levels to generate
         utm_crs: UTM coordinate reference system
-    
+        min_feature_area_m2: Drop islands/fill holes smaller than this
+            (square meters) via filter_small_features. None/0 disables.
+
     Returns:
         List of feature dictionaries with geometry and properties
     """
@@ -267,33 +367,13 @@ def _generate_contour_polygons(
                 except Exception:
                     continue
         
-        # Determine exteriors and holes based on containment
-        exteriors_with_holes = []
-        used_indices = set()
-        
-        for i, poly_i in enumerate(utm_polygons):
-            if i in used_indices:
-                continue
-            
-            # Check if this polygon contains any others (making them holes)
-            holes = []
-            for j, poly_j in enumerate(utm_polygons):
-                if i != j and j not in used_indices:
-                    if poly_i.contains(poly_j):
-                        holes.append(poly_j.exterior.coords[:-1])  # Remove duplicate last point
-                        used_indices.add(j)
-            
-            # Create polygon with holes if any were found
-            if holes:
-                poly_with_holes = Polygon(poly_i.exterior.coords, holes=holes).buffer(0)
-            else:
-                poly_with_holes = poly_i
-            
-            # Validate the final polygon
-            if poly_with_holes.is_valid and not poly_with_holes.is_empty:
-                exteriors_with_holes.append(poly_with_holes)
-            used_indices.add(i)
-        
+        # Determine exteriors/holes/islands based on nesting depth - see
+        # _assemble_nested_polygons for why this has to be depth-aware
+        # rather than a single flat containment pass (a ring nested two
+        # deep, e.g. a small island inside a hole inside the outer ring,
+        # would otherwise be silently absorbed into the hole and vanish).
+        exteriors_with_holes = _assemble_nested_polygons(utm_polygons)
+
         if exteriors_with_holes:
             polygons_by_level[level] = exteriors_with_holes
         
@@ -312,11 +392,23 @@ def _generate_contour_polygons(
         if polys_to_merge:
             # Merge all polygons (preserves holes naturally)
             merged_utm = unary_union(polys_to_merge)
-            
+
             # Ensure it's a MultiPolygon for consistent handling
             if merged_utm.geom_type == 'Polygon':
                 merged_utm = MultiPolygon([merged_utm])
-            
+
+            # Drop small islands and fill small holes (see
+            # filter_small_features) before computing the area that gets
+            # reported/exported, so AREA_M2/AREA_ACRES reflect what's
+            # actually kept.
+            if min_feature_area_m2 and min_feature_area_m2 > 0:
+                merged_utm = filter_small_features(merged_utm, min_feature_area_m2)
+                if merged_utm is None:
+                    print(f"    Level {level:.0f} dB: entirely filtered out (smaller than {min_feature_area_m2:.0f} m^2)")
+                    continue
+                if merged_utm.geom_type == 'Polygon':
+                    merged_utm = MultiPolygon([merged_utm])
+
             # Calculate area in UTM (square meters)
             if merged_utm.geom_type == 'Polygon':
                 area_m2 = abs(merged_utm.area)
@@ -325,7 +417,19 @@ def _generate_contour_polygons(
             
             # Convert to acres for convenience
             area_acres = area_m2 / 4046.86
-            
+
+            # Force RFC 7946 / OGC right-hand-rule winding (exterior CCW,
+            # holes CW) before export. Neither buffer(0) nor unary_union()
+            # guarantee this - GEOS preserves/derives orientation from
+            # whatever the input rings happened to be, with no normalization
+            # pass (confirmed empirically - see Bruce's question 2026-11-04).
+            # This is the single checkpoint that matters: it doesn't matter
+            # whether an intermediate ring's winding was "right" upstream of
+            # here (in _assemble_nested_polygons, filter_small_features, or
+            # this level's own unary_union above) - only what actually gets
+            # written to the GeoJSON file.
+            merged_utm = orient(merged_utm, sign=1.0)
+
             # Transform to WGS84
             polygon_wgs84 = transform(transformer.transform, merged_utm)
 
@@ -343,6 +447,70 @@ def _generate_contour_polygons(
             })
     
     return features
+
+
+def filter_small_features(geom, min_area_m2: float):
+    """
+    Drops contour fragments smaller than min_area_m2, holes included.
+
+    Applied to a level's already-merged (UTM, square meters) Polygon/
+    MultiPolygon, after unary_union - see _generate_contour_polygons. Two
+    independent things get filtered, both plausibly grid/interpolation
+    noise rather than a real feature at the calculation's resolution:
+      - Each separate exterior piece of a MultiPolygon (an "island")
+        smaller than min_area_m2 is dropped entirely.
+      - Each hole (interior ring) smaller than min_area_m2 is filled in
+        (dropped from that polygon's hole list) - a hole isn't a separate
+        piece, so the island-dropping pass above never touches it; left
+        alone, a tiny pinhole would survive regardless of how high the
+        threshold is set.
+
+    Args:
+        geom: shapely Polygon or MultiPolygon, in a projected (meters) CRS.
+        min_area_m2: Minimum area in square meters. 0 (or less) disables
+            filtering entirely - geom is returned unchanged.
+
+    Returns:
+        The filtered Polygon/MultiPolygon, or None if every piece was
+        smaller than the threshold (caller should skip the feature).
+    """
+    if min_area_m2 <= 0:
+        return geom
+
+    if geom.geom_type == 'Polygon':
+        candidates = [geom]
+    elif geom.geom_type == 'MultiPolygon':
+        candidates = list(geom.geoms)
+    else:
+        return geom  # Not expected for contour output - leave untouched.
+
+    kept = []
+    for poly in candidates:
+        if poly.area < min_area_m2:
+            continue  # Whole piece too small - drop it.
+
+        kept_holes = [
+            ring for ring in poly.interiors
+            if Polygon(ring).area >= min_area_m2
+        ]
+        if len(kept_holes) != len(poly.interiors):
+            poly = Polygon(poly.exterior, holes=kept_holes).buffer(0)
+            if poly.is_empty:
+                continue
+            # buffer(0) on a hole-filled polygon shouldn't split it into
+            # multiple pieces, but don't assume it - flatten defensively so
+            # `kept` always ends up a flat list of Polygons, never a nested
+            # MultiPolygon (which MultiPolygon(kept) below can't take).
+            if poly.geom_type == 'MultiPolygon':
+                kept.extend(poly.geoms)
+                continue
+        kept.append(poly)
+
+    if not kept:
+        return None
+    if len(kept) == 1:
+        return kept[0]
+    return MultiPolygon(kept)
 
 
 def strip_interior_holes(geom):
@@ -508,7 +676,8 @@ def create_contour(
     siren_name: str = None,
     contour_type: str = 'individual',
     resolution_m: float = 20.0,
-    level_colors: Dict[float, str] = None
+    level_colors: Dict[float, str] = None,
+    min_feature_area_m2: float = None
 ) -> Contour:
     """
     Generate contour and return Contour object with metadata.
@@ -549,9 +718,10 @@ def create_contour(
         contour_levels=contour_levels,
         metric=metric,
         resolution_m=resolution_m,
-        level_colors=level_colors
+        level_colors=level_colors,
+        min_feature_area_m2=min_feature_area_m2
     )
-    
+
     # Create and return Contour object
     return Contour(
         file_path=output_path,

@@ -595,7 +595,13 @@ class CalculationJob:
         level_colors = self.parameters.get('level_colors')
         metric = self.parameters.get('metric', 'dBC')
         output_dir = self.parameters.get('output_dir', 'contours')
-        
+
+        # Acres -> m^2 for ContourLogic.filter_small_features. Only the
+        # per-siren/combined contours get filtered - the FEMA contour below
+        # deliberately does not (compliance needs the raw 60/70 dBC shape).
+        smallest_feature_acres = self.parameters.get('smallest_feature_acres', 0.0)
+        min_feature_area_m2 = float(smallest_feature_acres) * 4046.86
+
         os.makedirs(output_dir, exist_ok=True)
         
         if mode == 'individual':
@@ -629,7 +635,8 @@ class CalculationJob:
                     siren_id=siren.id,
                     siren_name=siren.name,
                     contour_type='individual',
-                    level_colors=level_colors
+                    level_colors=level_colors,
+                    min_feature_area_m2=min_feature_area_m2
                 )
                 
                 siren.contour_file_path = output_path
@@ -655,7 +662,8 @@ class CalculationJob:
                 siren_id=None,
                 siren_name="Combined",
                 contour_type=mode,
-                level_colors=level_colors
+                level_colors=level_colors,
+                min_feature_area_m2=min_feature_area_m2
             )
 
             print(f"  ✓ Combined: {self.combined_contour.num_features} features → {output_path}")

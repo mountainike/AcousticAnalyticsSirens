@@ -614,8 +614,25 @@ class SirenAnalysisApp(QMainWindow):
         self.calc_distance_input.setSuffix(" m")
         calc_layout.addRow("Max Calc Dist. (meters):", self.calc_distance_input)
 
-        self.feature_size_input = QLineEdit("7")
-        calc_layout.addRow("Smallest Feature (acres):", self.feature_size_input)
+        # Smallest-feature filtering: drops contour pieces (and fills small
+        # holes - see ContourLogic.filter_small_features) below this area.
+        # "Standard" ties the default to grid resolution (2x2 grid spaces =
+        # a (2*grid_spacing_m) square, so it scales with whatever spacing
+        # the user has set) rather than a fixed acreage that would be too
+        # permissive at coarse spacing / too strict at fine spacing.
+        self.feature_size_standard_checkbox = QCheckBox("Standard Setting (2x2 grid spaces)")
+        self.feature_size_standard_checkbox.setChecked(True)
+        self.feature_size_standard_checkbox.toggled.connect(self._on_feature_size_standard_toggled)
+        calc_layout.addRow(self.feature_size_standard_checkbox)
+
+        self.feature_size_input = QSpinBox()
+        self.feature_size_input.setRange(0, 10000)
+        self.feature_size_input.setSuffix(" acres")
+        self.feature_size_input.setValue(7)
+        self.feature_size_input.setEnabled(False)  # standard setting is on by default
+        calc_layout.addRow("Smallest Feature:", self.feature_size_input)
+
+        self.grid_spacing_input.textChanged.connect(self._update_standard_feature_size)
 
         self.temperature_input = QLineEdit("20")
         calc_layout.addRow("Temperature (°C):", self.temperature_input)
@@ -787,16 +804,30 @@ class SirenAnalysisApp(QMainWindow):
         self.calc_combined_sum_button = QPushButton("Calculate Combined (Sum)")
         self.calc_combined_sum_button.clicked.connect(self._launch_calculation_combined_sum)
 
+        # Points-only: runs CalculationJob in contour_mode='none', which
+        # computes the validation + analysis-point receivers but skips the
+        # grid entirely (no _generate_contours call - see CalculationJob.
+        # execute()). Needs at least one analysis point to be useful.
+        self.calc_points_only_button = QPushButton("Calculate Points Only")
+        self.calc_points_only_button.setToolTip(
+            "Calculates only the Analysis Points, skipping the receiver grid and contour generation."
+        )
+        self.calc_points_only_button.clicked.connect(self._launch_calculation_points_only)
+
         button_container_layout = QHBoxLayout()
         button_container_layout.addStretch()
         button_container_layout.addWidget(self.calc_individual_button)
         button_container_layout.addWidget(self.calc_combined_max_button)
         button_container_layout.addWidget(self.calc_combined_sum_button)
+        button_container_layout.addWidget(self.calc_points_only_button)
         button_container_layout.addStretch()
         calc_layout.addRow(button_container_layout)
 
         # Combining only means something with 2+ sirens - greyed out otherwise.
         self._update_calculate_buttons_state()
+
+        # Compute the initial "Standard Setting" value from the default grid spacing.
+        self._update_standard_feature_size()
 
         # Widget groups gated by the model dropdown - see _on_model_changed.
         self._iso_only_widgets = [self.C0_input, self.foliage_enabled_checkbox]
@@ -1379,6 +1410,8 @@ class SirenAnalysisApp(QMainWindow):
                     f"{p['name']}  ({p['z_agl']:.2f} m AGL)  [{p['lat']:.5f}, {p['lng']:.5f}]"
                 )
 
+        self._update_calculate_buttons_state()
+
     def _show_analysis_point_properties_dialog(self, point_json):
         """Opens the properties dialog for a point (new or existing) and,
         if accepted, pushes the edit back to JS via updateAnalysisPointProperties."""
@@ -1602,6 +1635,27 @@ class SirenAnalysisApp(QMainWindow):
         self.analysis_results_summary_label.setText(message)
         self.analysis_results_table.setRowCount(0)
 
+    def _on_feature_size_standard_toggled(self, checked):
+        """"Standard Setting" checkbox toggled - locks/unlocks manual entry."""
+        self.feature_size_input.setEnabled(not checked)
+        if checked:
+            self._update_standard_feature_size()
+
+    def _update_standard_feature_size(self):
+        """Recomputes the standard smallest-feature size (2x2 grid spaces,
+        i.e. a (2*grid_spacing_m) square) from the current Grid Spacing
+        field, and pushes it into feature_size_input. No-op when the user
+        has unchecked "Standard Setting" for manual entry, or while the
+        Grid Spacing field is mid-edit with invalid/empty text."""
+        if not self.feature_size_standard_checkbox.isChecked():
+            return
+        try:
+            grid_spacing_m = float(self.grid_spacing_input.text())
+        except ValueError:
+            return
+        area_acres = (2.0 * grid_spacing_m) ** 2 / 4046.86
+        self.feature_size_input.setValue(round(area_acres))
+
     # --- Calculation and I/O Logic ---
     def _open_contour_levels_dialog(self):
         """Opens the dialog for editing contour (level, color) pairs."""
@@ -1613,13 +1667,17 @@ class SirenAnalysisApp(QMainWindow):
     def _update_calculate_buttons_state(self):
         """Greys out the two Combined calculate buttons when there's only
         one (or zero) sirens - combining doesn't mean anything with just
-        one. Called after the Calculation tab is built and whenever the
-        siren list changes (sync_siren_list)."""
+        one - and the Points Only button when there are no analysis points
+        to calculate. Called after the Calculation tab is built, whenever
+        the siren list changes (sync_siren_list), and whenever the analysis
+        point list changes (sync_analysis_point_list)."""
         if not hasattr(self, 'calc_combined_max_button'):
             return
         can_combine = len(self.siren_objects) > 1
         self.calc_combined_max_button.setEnabled(can_combine)
         self.calc_combined_sum_button.setEnabled(can_combine)
+        if hasattr(self, 'calc_points_only_button'):
+            self.calc_points_only_button.setEnabled(len(self.analysis_points) > 0)
 
     def _launch_calculation_individual(self):
         """"Calculate Individual" button - sets the mode then runs a full calculation."""
@@ -1634,6 +1692,14 @@ class SirenAnalysisApp(QMainWindow):
     def _launch_calculation_combined_sum(self):
         """"Calculate Combined (Sum)" button - sets the mode then runs a full calculation."""
         self._set_combined_sum_mode()
+        self._launch_calculation()
+
+    def _launch_calculation_points_only(self):
+        """"Calculate Points Only" button - sets contour_mode to 'none' then
+        runs a calculation. CalculationJob skips grid creation and contour
+        generation entirely in this mode (see execute()), computing just the
+        validation receiver and the Analysis Points."""
+        self._set_points_only_mode()
         self._launch_calculation()
 
     def _launch_calculation(self):
@@ -1655,7 +1721,7 @@ class SirenAnalysisApp(QMainWindow):
             "grid_spacing_m": float(self.grid_spacing_input.text()),
             "calc_distance_m": float(self.calc_distance_input.value()),
             "grid_height_m": float(self.grid_height_input.text()),
-            "smallest_feature_acres": float(self.feature_size_input.text()),
+            "smallest_feature_acres": float(self.feature_size_input.value()),
             "temperature_c": float(self.temperature_input.text()),
             "relative_humidity_pct": float(self.humidity_input.text()),
             "atm_pressure_kpa": float(self.pressure_input.text()),
@@ -1741,7 +1807,15 @@ class SirenAnalysisApp(QMainWindow):
         print(f"\n=== Loading Contours ===")
         contours_loaded = 0
 
-        if self.contour_mode in ['combined_max', 'combined_sum']:
+        if self.contour_mode == 'none':
+            # Points-only run: no grid, no contour was generated (see
+            # CalculationJob.execute()). Deliberately skip the per-siren
+            # reload below - siren.contour_file_path, if set at all, is
+            # stale from a previous individual/combined run, and reloading
+            # it here would redisplay an old contour the user didn't just
+            # calculate, on top of clearContours() above having just wiped it.
+            pass
+        elif self.contour_mode in ['combined_max', 'combined_sum']:
             # Combined mode: use the combined_contour object to get the correct filepath
             if self.combined_contour and hasattr(self.combined_contour, 'file_path'):
                 combined_filename = self.combined_contour.file_path
@@ -2260,7 +2334,17 @@ class SirenAnalysisApp(QMainWindow):
         self._call_js_method('setContourDisplayMode', 'combined_sum')
         self.update_status("Contour display mode: Combined (Sum)")
         self._update_fema_button_state()
-    
+
+    def _set_points_only_mode(self):
+        """Sets contour mode to 'none' - points-only calculation, no grid/
+        contour. Skips setContourDisplayMode: JS only knows the three
+        contour-producing modes, and there's no contour layer to redisplay
+        here anyway (see CalculationJob.execute())."""
+        self.contour_mode = 'none'
+        self.combined_contour_displayed = False
+        self.update_status("Contour mode: Points Only (no grid/contour)")
+        self._update_fema_button_state()
+
     # --- FEMA Compliance Methods ---
 
     def _load_vector_file(self, file_path, temp_kml_basename='extracted_boundary.kml'):
@@ -3240,7 +3324,8 @@ class SirenAnalysisApp(QMainWindow):
             "grid_spacing_m": float(self.grid_spacing_input.text()),
             "grid_height_m": float(self.grid_height_input.text()),
             "calc_distance_m": float(self.calc_distance_input.value()),
-            "smallest_feature_acres": float(self.feature_size_input.text()),
+            "smallest_feature_acres": float(self.feature_size_input.value()),
+            "smallest_feature_standard": self.feature_size_standard_checkbox.isChecked(),
             "temperature_c": float(self.temperature_input.text()),
             "relative_humidity_pct": float(self.humidity_input.text()),
             "atm_pressure_kpa": float(self.pressure_input.text()),
@@ -3341,7 +3426,12 @@ class SirenAnalysisApp(QMainWindow):
         self.grid_spacing_input.setText(str(parameters.get("grid_spacing_m", "100")))
         self.grid_height_input.setText(str(parameters.get("grid_height_m", "1.4")))
         self.calc_distance_input.setValue(float(parameters.get("calc_distance_m", 5000)))
-        self.feature_size_input.setText(str(parameters.get("smallest_feature_acres", "7")))
+        # Order matters: the checkbox/grid-spacing restores above can each
+        # trigger a "Standard Setting" auto-recompute of feature_size_input
+        # (see _update_standard_feature_size) - set the saved acres value
+        # last so it always wins, whether standard was on or off.
+        self.feature_size_standard_checkbox.setChecked(parameters.get("smallest_feature_standard", True))
+        self.feature_size_input.setValue(int(round(float(parameters.get("smallest_feature_acres", 7)))))
         self.temperature_input.setText(str(parameters.get("temperature_c", "20")))
         self.humidity_input.setText(str(parameters.get("relative_humidity_pct", "50")))
         self.pressure_input.setText(str(parameters.get("atm_pressure_kpa", "101.325")))
@@ -3450,7 +3540,8 @@ class SirenAnalysisApp(QMainWindow):
         self.grid_spacing_input.setText("100")
         self.grid_height_input.setText("1.4")
         self.calc_distance_input.setValue(5000)
-        self.feature_size_input.setText("7")
+        self.feature_size_standard_checkbox.setChecked(True)
+        self._update_standard_feature_size()
         self.temperature_input.setText("20")
         self.humidity_input.setText("50")
         self.pressure_input.setText("101.325")

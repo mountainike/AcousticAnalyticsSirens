@@ -1,0 +1,362 @@
+{
+  "calculation_id": "b009ad7d-8121-49aa-8bc1-ed39ede45701",
+  "timestamp": "2026-11-04T20:58:58.198832",
+  "version": "2.0.0",
+  "acoustic_model": "Nord2000",
+  "parameters": {
+    "contour_mode": "individual",
+    "acoustic_model": "Nord2000",
+    "grid_spacing_m": 100,
+    "calc_distance_m": 3000,
+    "grid_height_m": 1.5,
+    "temperature_c": 20.0,
+    "relative_humidity_pct": 50.0,
+    "atm_pressure_kpa": 101.325,
+    "contour_levels": [
+      60,
+      70,
+      80,
+      90,
+      100
+    ],
+    "metric": "dBC",
+    "impedance_preset": "recommended",
+    "smallest_feature_acres": 10,
+    "output_dir": "Cases/terrain_sampling_study_filtered\\ridge\\Nord2000\\shift_W"
+  },
+  "sirens": [
+    {
+      "id": "ridge_siren",
+      "name": "Ridge_Craggy",
+      "lat": 35.68296,
+      "lon": -82.46377,
+      "height_m": 15.24,
+      "siren_type": "ASC_T-121",
+      "source_levels": {
+        "frequencies_hz": [
+          63.0,
+          80.0,
+          100.0,
+          125.0,
+          160.0,
+          200.0,
+          250.0,
+          315.0,
+          400.0,
+          500.0,
+          630.0,
+          800.0,
+          1000.0,
+          1250.0,
+          1600.0,
+          2000.0,
+          2500.0,
+          3150.0,
+          4000.0,
+          5000.0,
+          6300.0,
+          8000.0
+        ],
+        "levels_db": [
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          121.0,
+          -999.0,
+          -999.0,
+          90.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0,
+          -999.0
+        ]
+      }
+    }
+  ],
+  "terrain_and_impedance_data": {
+    "study_area_bounds_lon_lat": {
+      "lower_left": [
+        -82.6,
+        35.5
+      ],
+      "upper_right": [
+        -82.3,
+        35.8
+      ]
+    },
+    "elevation": {
+      "provider": "USGS 3DEP",
+      "endpoint": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage",
+      "native_resolution_m": 10,
+      "raster": {
+        "cached_file": "C:\\Users\\Mount\\OneDrive\\Documents\\2025_webbased_modeling\\GEETest\\tiffFiles\\AOI_DEM_3DEP10m__-82.6000_35.5000__-82.3000_35.8000.tif",
+        "resolution_m": [
+          0.00011045655375552702,
+          0.00011045655375552603
+        ],
+        "shape_px": [
+          2925,
+          2716
+        ],
+        "crs": "EPSG:4326",
+        "bounds": {
+          "left": -82.6,
+          "bottom": 35.48851974631675,
+          "right": -82.29999999999998,
+          "top": 35.81160516605166
+        }
+      }
+    },
+    "land_cover": {
+      "provider": "USGS NLCD (MRLC)",
+      "endpoint": "https://www.mrlc.gov/geoserver/mrlc_display/wcs",
+      "native_resolution_m": 30
+    },
+    "impedance_lookup_table": {
+      "preset_name": "recommended",
+      "file": "helper_files\\impedance_presets\\recommended.csv",
+      "last_modified": "2026-09-21T11:01:58.839951",
+      "table": [
+        {
+          "NLCD Classification": "0",
+          "G (ISO9613)": "0.0",
+          "Flow Resistivity (Rayls, Nord2000)": "200",
+          "Description": "No data [Flow Resistivity: default, not in source table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "1",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "200",
+          "Description": "No data value, Alaska zones only [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "11",
+          "G (ISO9613)": "0.0",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "All areas of open water, generally with less than 25% cover or vegetation or soil"
+        },
+        {
+          "NLCD Classification": "12",
+          "G (ISO9613)": "0.0",
+          "Flow Resistivity (Rayls, Nord2000)": "50",
+          "Description": "All areas characterized by a perennial cover of ice and/or snow, generally greater than 25% of total cover. [G: SoundPLAN/CadnaA table gives 0.0, or 1.0 if loose snow - judgment call, treated as compacted/glacial ice]"
+        },
+        {
+          "NLCD Classification": "21",
+          "G (ISO9613)": "0.65",
+          "Flow Resistivity (Rayls, Nord2000)": "200",
+          "Description": "Developed, Open Space - mostly vegetation (lawn grasses), impervious surfaces <20% of total cover. [G: midpoint of SoundPLAN/CadnaA range 0.5-0.8]"
+        },
+        {
+          "NLCD Classification": "22",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "300",
+          "Description": "Developed, Low Intensity - mixture of constructed materials and vegetation, impervious 20-49% of total cover."
+        },
+        {
+          "NLCD Classification": "23",
+          "G (ISO9613)": "0.25",
+          "Flow Resistivity (Rayls, Nord2000)": "5000",
+          "Description": "Developed, Medium Intensity - mixture of constructed materials and vegetation, impervious 50-79% of total cover. [G: midpoint of SoundPLAN/CadnaA range 0.2-0.3]"
+        },
+        {
+          "NLCD Classification": "24",
+          "G (ISO9613)": "0.0",
+          "Flow Resistivity (Rayls, Nord2000)": "10000",
+          "Description": "Developed, High Intensity - highly developed, impervious 80-100% of total cover."
+        },
+        {
+          "NLCD Classification": "31",
+          "G (ISO9613)": "0.1",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Barren areas of bedrock, desert pavement, scarps, talus, slides, volcanic material, glacial debris, sand dunes, strip mines, gravel pits. [G: midpoint of SoundPLAN/CadnaA range 0.0-0.2]"
+        },
+        {
+          "NLCD Classification": "32",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "30",
+          "Description": "Unconsolidated Shore - silt, sand, or gravel subject to inundation and redistribution by water. [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "41",
+          "G (ISO9613)": "1.0",
+          "Flow Resistivity (Rayls, Nord2000)": "70",
+          "Description": "Deciduous Forest"
+        },
+        {
+          "NLCD Classification": "42",
+          "G (ISO9613)": "1.0",
+          "Flow Resistivity (Rayls, Nord2000)": "70",
+          "Description": "Evergreen Forest"
+        },
+        {
+          "NLCD Classification": "43",
+          "G (ISO9613)": "1.0",
+          "Flow Resistivity (Rayls, Nord2000)": "70",
+          "Description": "Mixed Forest"
+        },
+        {
+          "NLCD Classification": "51",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "200",
+          "Description": "Dwarf Scrub - Alaska only, shrubs less than 20cm tall. [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "52",
+          "G (ISO9613)": "0.9",
+          "Flow Resistivity (Rayls, Nord2000)": "200",
+          "Description": "Shrub/Scrub [G: midpoint of SoundPLAN/CadnaA range 0.8-1.0]"
+        },
+        {
+          "NLCD Classification": "71",
+          "G (ISO9613)": "1.0",
+          "Flow Resistivity (Rayls, Nord2000)": "200",
+          "Description": "Grassland/Herbaceous"
+        },
+        {
+          "NLCD Classification": "72",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "200",
+          "Description": "Sedge/Herbaceous - Alaska only. [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "73",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "10000",
+          "Description": "Lichens - Alaska only. [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "74",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "70",
+          "Description": "Moss - Alaska only. [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "81",
+          "G (ISO9613)": "1.0",
+          "Flow Resistivity (Rayls, Nord2000)": "200",
+          "Description": "Pasture/Hay"
+        },
+        {
+          "NLCD Classification": "82",
+          "G (ISO9613)": "0.8",
+          "Flow Resistivity (Rayls, Nord2000)": "200",
+          "Description": "Cultivated Crops [G: SoundPLAN/CadnaA table gives 1.0, or 0.8 if tilled - judgment call, treated as tilled]"
+        },
+        {
+          "NLCD Classification": "90",
+          "G (ISO9613)": "0.65",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Woody Wetlands [G: midpoint of SoundPLAN/CadnaA range 0.5-0.8]"
+        },
+        {
+          "NLCD Classification": "91",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Palustrine Forested Wetland [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "92",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Palustrine Scrub/Shrub Wetland [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "93",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Estuarine Forested Wetland [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "94",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Estuarine Scrub/Shrub Wetland [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "95",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Emergent Herbaceous Wetlands"
+        },
+        {
+          "NLCD Classification": "96",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Palustrine Emergent Wetland (Persistent) [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "97",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Estuarine Emergent Wetland [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "98",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Palustrine Aquatic Bed [G: default, not in current table - REVIEW]"
+        },
+        {
+          "NLCD Classification": "99",
+          "G (ISO9613)": "0.5",
+          "Flow Resistivity (Rayls, Nord2000)": "100000",
+          "Description": "Estuarine Aquatic Bed [G: default, not in current table - REVIEW]"
+        }
+      ]
+    },
+    "impedance_rasters": {
+      "IMP": {
+        "cached_file": "C:\\Users\\Mount\\OneDrive\\Documents\\2025_webbased_modeling\\GEETest\\tiffFiles\\AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif",
+        "resolution_m": [
+          0.00032530797254566677,
+          0.00032530797254566677
+        ],
+        "shape_px": [
+          922,
+          922
+        ],
+        "crs": "EPSG:4326",
+        "bounds": {
+          "left": -82.6,
+          "bottom": 35.50006604931289,
+          "right": -82.30006604931289,
+          "top": 35.8
+        }
+      },
+      "IMP_NORD2000": {
+        "cached_file": "C:\\Users\\Mount\\OneDrive\\Documents\\2025_webbased_modeling\\GEETest\\tiffFiles\\AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif",
+        "resolution_m": [
+          0.00032530797254566677,
+          0.00032530797254566677
+        ],
+        "shape_px": [
+          922,
+          922
+        ],
+        "crs": "EPSG:4326",
+        "bounds": {
+          "left": -82.6,
+          "bottom": 35.50006604931289,
+          "right": -82.30006604931289,
+          "top": 35.8
+        }
+      }
+    }
+  },
+  "system": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "python_version": "3.12.11 | packaged by Anaconda, Inc. | (main, Jun  5 2025, 12:58:53) [MSC v.1929 64 bit (AMD64)]"
+  }
+}
