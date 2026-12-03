@@ -1,0 +1,847 @@
+
+######################################################################
+# SITE: ridge (Ridge_Craggy) - 35.68296, -82.46377
+######################################################################
+Loaded source levels for 'ASC_T-121': 22 frequency bands
+Siren 'Ridge_Craggy': 2 active frequency bands of 22
+Siren 'Ridge_Craggy' source levels: 121.0 dBC, 117.8 dBA
+Study Area calculated: LL=(-82.6, 35.5), UR=(-82.3, 35.8)
+
+ELEVATION: Fetching AOI_DEM_3DEP10m__-82.6000_35.5000__-82.3000_35.8000.tif...
+✅ Using cached elevation data: AOI_DEM_3DEP10m__-82.6000_35.5000__-82.3000_35.8000.tif
+   Loading elevation into memory...
+   ✅ Elevation loaded: (2925, 2716) (float32)
+✅ Loaded 31 NLCD impedance mappings (G (ISO9613))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP): (922, 922) (float32)
+   Impedance range: 0.00 - 1.00
+
+--- Study Area Initialized ---
+  > Elevation Source: USGS 3DEP 10m (direct API)
+  > Land Cover Source: NLCD 2021 30m (direct API)
+  > Lower Left: (-82.6, 35.5)
+  > Upper Right: (-82.3, 35.8)
+  > Loaded Rasters: ['ELV', 'IMP', 'NLCD']
+✅ Resolution: 10.00 meters
+✓ Frequency validation passed
+  Siren uses standard grid: [  63   80  100  125  160  200  250  315  400  500  630  800 1000 1250
+ 1600 2000 2500 3150 4000 5000 6300 8000] Hz
+
+======================================================================
+CALCULATION JOB INITIALIZED
+======================================================================
+  Sirens: 1
+  Model: ISO9613
+  Mode: individual
+  Frequencies: [  63.   80.  100.  125.  160.  200.  250.  315.  400.  500.  630.  800.
+ 1000. 1250. 1600. 2000. 2500. 3150. 4000. 5000. 6300. 8000.] Hz
+======================================================================
+
+
+[ridge] Fetching native 1m 3DEP lidar -> ridge_AOI_DEM_1m__-82.50801_35.64703__-82.41953_35.71889.tif
+✅ Using cached elevation data: ridge_AOI_DEM_1m__-82.50801_35.64703__-82.41953_35.71889.tif
+[ridge] native_1m loaded: shape=(6873, 8000), res_deg=(1.1059444638618742e-05, 1.10594446386189e-05), res_m~=(1.0000000000003582, 1.2311373771710559)
+
+[ridge] Fetching native 30m SRTM, tiles needed: ['N35W083']
+[ridge] srtm_30m loaded: shape=(259, 319), res=(0.000278, 0.000278) deg
+
+--- ridge / ISO9613 / native_1m -> Cases/elevation_source_study\ridge\ISO9613\native_1m ---
+
+======================================================================
+PROCESSING: Ridge_Craggy (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.5m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Ridge_Craggy
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/elevation_source_study\ridge\ISO9613\native_1m\Ridge_Craggy_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 364444 to 370642 m (311 points)
+    Y range: 3946673 to 3952871 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 2 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 4 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 12 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 14 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 1 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 1 polygons
+
+  ✅ Wrote 5 features to Cases/elevation_source_study\ridge\ISO9613\native_1m\Ridge_Craggy_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Ridge_Craggy: 5 features → Cases/elevation_source_study\ridge\ISO9613\native_1m\Ridge_Craggy_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/elevation_source_study\ridge\ISO9613\native_1m\calculation_metadata_01fd3208.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+
+--- ridge / ISO9613 / srtm_30m -> Cases/elevation_source_study\ridge\ISO9613\srtm_30m ---
+
+======================================================================
+PROCESSING: Ridge_Craggy (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.5m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Ridge_Craggy
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/elevation_source_study\ridge\ISO9613\srtm_30m\Ridge_Craggy_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 364444 to 370642 m (311 points)
+    Y range: 3946673 to 3952871 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 5 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 13 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 9 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 1 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 1 polygons
+
+  ✅ Wrote 5 features to Cases/elevation_source_study\ridge\ISO9613\srtm_30m\Ridge_Craggy_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Ridge_Craggy: 5 features → Cases/elevation_source_study\ridge\ISO9613\srtm_30m\Ridge_Craggy_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/elevation_source_study\ridge\ISO9613\srtm_30m\calculation_metadata_94b7c28f.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+
+--- ridge / Nord2000 / native_1m -> Cases/elevation_source_study\ridge\Nord2000\native_1m ---
+
+======================================================================
+PROCESSING: Ridge_Craggy (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.5m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+✅ Loaded 31 NLCD impedance mappings (Flow Resistivity (Rayls, Nord2000))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP_NORD2000): (922, 922) (float32)
+   Impedance range: 70.00 - 100000.00
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Ridge_Craggy
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/elevation_source_study\ridge\Nord2000\native_1m\Ridge_Craggy_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 364444 to 370642 m (311 points)
+    Y range: 3946673 to 3952871 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 8 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 6 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 6 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 2 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 2 polygons
+
+  ✅ Wrote 5 features to Cases/elevation_source_study\ridge\Nord2000\native_1m\Ridge_Craggy_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Ridge_Craggy: 5 features → Cases/elevation_source_study\ridge\Nord2000\native_1m\Ridge_Craggy_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/elevation_source_study\ridge\Nord2000\native_1m\calculation_metadata_4a0db40f.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+
+--- ridge / Nord2000 / srtm_30m -> Cases/elevation_source_study\ridge\Nord2000\srtm_30m ---
+
+======================================================================
+PROCESSING: Ridge_Craggy (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.5m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Ridge_Craggy
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/elevation_source_study\ridge\Nord2000\srtm_30m\Ridge_Craggy_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 364444 to 370642 m (311 points)
+    Y range: 3946673 to 3952871 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 10 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 6 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 3 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 4 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 2 polygons
+
+  ✅ Wrote 5 features to Cases/elevation_source_study\ridge\Nord2000\srtm_30m\Ridge_Craggy_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Ridge_Craggy: 5 features → Cases/elevation_source_study\ridge\Nord2000\srtm_30m\Ridge_Craggy_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/elevation_source_study\ridge\Nord2000\srtm_30m\calculation_metadata_444a6abf.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+
+######################################################################
+# SITE: gentle (Gentle_Valley) - 35.54502, -82.65293
+######################################################################
+Loaded source levels for 'ASC_T-121': 22 frequency bands
+Siren 'Gentle_Valley': 2 active frequency bands of 22
+Siren 'Gentle_Valley' source levels: 121.0 dBC, 117.8 dBA
+Study Area calculated: LL=(-82.8, 35.4), UR=(-82.5, 35.7)
+
+ELEVATION: Fetching AOI_DEM_3DEP10m__-82.8000_35.4000__-82.5000_35.7000.tif...
+✅ Using cached elevation data: AOI_DEM_3DEP10m__-82.8000_35.4000__-82.5000_35.7000.tif
+   Loading elevation into memory...
+   ✅ Elevation loaded: (2928, 2720) (float32)
+✅ Loaded 31 NLCD impedance mappings (G (ISO9613))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.8000_35.4000__-82.5000_35.7000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.8000_35.4000__-82.5000_35.7000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP): (922, 922) (float32)
+   Impedance range: 0.00 - 1.00
+
+--- Study Area Initialized ---
+  > Elevation Source: USGS 3DEP 10m (direct API)
+  > Land Cover Source: NLCD 2021 30m (direct API)
+  > Lower Left: (-82.8, 35.4)
+  > Upper Right: (-82.5, 35.7)
+  > Loaded Rasters: ['ELV', 'IMP', 'NLCD']
+✅ Resolution: 10.00 meters
+✓ Frequency validation passed
+  Siren uses standard grid: [  63   80  100  125  160  200  250  315  400  500  630  800 1000 1250
+ 1600 2000 2500 3150 4000 5000 6300 8000] Hz
+
+======================================================================
+CALCULATION JOB INITIALIZED
+======================================================================
+  Sirens: 1
+  Model: ISO9613
+  Mode: individual
+  Frequencies: [  63.   80.  100.  125.  160.  200.  250.  315.  400.  500.  630.  800.
+ 1000. 1250. 1600. 2000. 2500. 3150. 4000. 5000. 6300. 8000.] Hz
+======================================================================
+
+
+[gentle] Fetching native 1m 3DEP lidar -> gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095.tif
+
+============================================================
+USGS 3DEP Elevation Data Request
+Area: 8.0 km × 8.0 km (64 km²)
+Bounds: (-82.6971, 35.5091) to (-82.6088, 35.5810)
+Pixels: 7,999 × 7,999 = 63,984,001 total
+Tiling required:
+  - Dimensions exceed 4096 pixel limit
+  - Total pixels (63,984,001) exceeds 4,000,000 limit
+============================================================
+
+Tiling strategy: 4 × 4 = 16 tiles
+  Area: 8.0 × 8.0 km
+  Total pixels: 7,999 × 7,999
+  Pixels per tile: ~1999 × 1999 = 3,999,000 pixels
+Downloading tiles in parallel (max 5 workers)...
+
+Requesting 2000 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.6970915564055,35.50908755300036,-82.67501077820275,35.52705377650018&bboxSR=4326&imageSR=4326&size...
+Requesting 2000 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.6970915564055,35.52705377650018,-82.67501077820275,35.54502&bboxSR=4326&imageSR=4326&size=2000,199...
+Requesting 1999 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.6970915564055,35.54502,-82.67501077820275,35.56298622349982&bboxSR=4326&imageSR=4326&size=1999,199...
+Requesting 1999 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.6970915564055,35.56298622349982,-82.67501077820275,35.58095244699964&bboxSR=4326&imageSR=4326&size...
+Requesting 2000 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.67501077820275,35.50908755300036,-82.65293,35.52705377650018&bboxSR=4326&imageSR=4326&size=2000,19...
+✅ Downloaded in 1.6s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_000_002.tif
+
+Requesting 2000 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.67501077820275,35.52705377650018,-82.65293,35.54502&bboxSR=4326&imageSR=4326&size=2000,1999&format...
+   ✓ Tile (0, 2) complete (1/16)
+✅ Downloaded in 1.8s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_000_001.tif
+
+Requesting 1999 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.67501077820275,35.54502,-82.65293,35.56298622349982&bboxSR=4326&imageSR=4326&size=1999,1999&format...
+   ✓ Tile (0, 1) complete (2/16)
+✅ Downloaded in 2.3s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_000_003.tif
+
+Requesting 1999 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.67501077820275,35.56298622349982,-82.65293,35.58095244699964&bboxSR=4326&imageSR=4326&size=1999,19...
+   ✓ Tile (0, 3) complete (3/16)
+✅ Downloaded in 0.7s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_001_001.tif
+
+Requesting 2000 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.65293,35.50908755300036,-82.63084922179725,35.52705377650018&bboxSR=4326&imageSR=4326&size=2000,19...
+   ✓ Tile (1, 1) complete (4/16)
+✅ Downloaded in 2.3s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_000_000.tif
+
+Requesting 2000 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.65293,35.52705377650018,-82.63084922179725,35.54502&bboxSR=4326&imageSR=4326&size=2000,1999&format...
+   ✓ Tile (0, 0) complete (5/16)
+✅ Downloaded in 2.4s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_001_000.tif
+
+Requesting 1999 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.65293,35.54502,-82.63084922179725,35.56298622349982&bboxSR=4326&imageSR=4326&size=1999,1999&format...
+   ✓ Tile (1, 0) complete (6/16)
+✅ Downloaded in 0.7s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_001_002.tif
+
+Requesting 1999 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.65293,35.56298622349982,-82.63084922179725,35.58095244699964&bboxSR=4326&imageSR=4326&size=1999,19...
+   ✓ Tile (1, 2) complete (7/16)
+✅ Downloaded in 0.9s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_002_000.tif
+
+Requesting 2000 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.63084922179725,35.50908755300036,-82.6087684435945,35.52705377650018&bboxSR=4326&imageSR=4326&size...
+   ✓ Tile (2, 0) complete (8/16)
+✅ Downloaded in 0.8s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_002_003.tif
+
+Requesting 2000 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.63084922179725,35.52705377650018,-82.6087684435945,35.54502&bboxSR=4326&imageSR=4326&size=2000,199...
+   ✓ Tile (2, 3) complete (9/16)
+✅ Downloaded in 1.4s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_001_003.tif
+
+Requesting 1999 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.63084922179725,35.54502,-82.6087684435945,35.56298622349982&bboxSR=4326&imageSR=4326&size=1999,199...
+   ✓ Tile (1, 3) complete (10/16)
+✅ Downloaded in 1.4s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_002_001.tif
+
+Requesting 1999 × 1999 pixels (~10m resolution)
+
+DEBUG: Request URL (first 200 chars):
+  https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-82.63084922179725,35.56298622349982,-82.6087684435945,35.58095244699964&bboxSR=4326&imageSR=4326&size...
+   ✓ Tile (2, 1) complete (11/16)
+✅ Downloaded in 0.8s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_003_000.tif
+
+   ✓ Tile (3, 0) complete (12/16)
+✅ Downloaded in 1.6s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_002_002.tif
+
+   ✓ Tile (2, 2) complete (13/16)
+✅ Downloaded in 0.7s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_003_001.tif
+
+   ✓ Tile (3, 1) complete (14/16)
+⚠️  USGS API returned 502 (attempt 1/3), retrying in 2s...
+✅ Downloaded in 0.9s (16.0 MB)
+   Saved to: tiffFiles\temp_tiles_gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095\gentle_AOI_DEM_1m__-82.69709_35.50909__-82.60877_35.58095_tile_003_003.tif
+
+   ✓ Tile (3, 3) complete (15/16)
+⚠️  USGS API returned 502 (attempt 2/3), retrying in 4s...
+   ✗ Tile (3, 2) failed: USGS API error: 502
+Details: <html>
+<head><title>502 Bad Gateway</title></head>
+<body>
+<center><h1>502 Bad Gateway</h1></center>
+</body>
+</html>
+
+Request: bbox=-82.63084922179725,35.54502,-82.6087684435945,35.56298622349982, size=1999×1999
+Traceback (most recent call last):
+  File "C:\Users\Mount\OneDrive\Documents\2025_webbased_modeling\GEETest\scratchpad\elevation_source_study.py", line 217, in <module>
+    run_site(key, site)
+  File "C:\Users\Mount\OneDrive\Documents\2025_webbased_modeling\GEETest\scratchpad\elevation_source_study.py", line 196, in run_site
+    'native_1m': fetch_native_1m(site_key, site),
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Mount\OneDrive\Documents\2025_webbased_modeling\GEETest\scratchpad\elevation_source_study.py", line 76, in fetch_native_1m
+    raster_path = fetcher.fetch_elevation(lower_left, upper_right, fname)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Mount\OneDrive\Documents\2025_webbased_modeling\GEETest\src\USGSElevationFetcher.py", line 137, in fetch_elevation
+    return self._fetch_tiled(lower_left, upper_right, str(output_path))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Mount\OneDrive\Documents\2025_webbased_modeling\GEETest\src\USGSElevationFetcher.py", line 444, in _fetch_tiled
+    raise Exception(
+Exception: 1/16 tiles failed to download:
+  Tile (3, 2): USGS API error: 502
+Details: <html>
+<head><title>502 Bad Gateway</title></head>
+<body>
+<center><h

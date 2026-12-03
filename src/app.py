@@ -3155,9 +3155,26 @@ class SirenAnalysisApp(QMainWindow):
     def _toggle_fema_overlay_visibility(self, state):
         from PyQt6.QtCore import Qt
         is_visible = (state == Qt.CheckState.Checked.value)
-        self._call_js_method('toggleFEMAOverlay', 'combined_noncompliant', is_visible)
+        # 'all' - this checkbox controls both the compliant (green) and
+        # non-compliant (gray) layers together; it used to target only
+        # 'combined_noncompliant', so the green layer was never actually
+        # affected by unchecking it.
+        self._call_js_method('toggleFEMAOverlay', 'all', is_visible)
         status = "shown" if is_visible else "hidden"
         self.update_status(f"FEMA compliance overlay {status}")
+
+    def _clear_fema_overlay(self):
+        """Removes the FEMA compliance overlay from the map and resets its
+        UI/state - used for a full scenario reset (New Case, Open Case),
+        same as _clear_all_sirens/_clear_contours/_clear_gis_layers above.
+        Previously missing entirely, which is how a completed FEMA
+        analysis's green/gray overlay survived starting a new case."""
+        self._call_js_method('clearFEMAOverlay')
+        self.fema_result = None
+        self.fema_overlay_checkbox.setChecked(False)
+        self.fema_overlay_checkbox.setEnabled(False)
+        self.fema_store_button.setEnabled(False)
+        self.fema_status_label.setText("")
     
     def _store_fema_layer(self):
         """
@@ -3265,6 +3282,8 @@ class SirenAnalysisApp(QMainWindow):
             self._clear_contours()
             # Clear stored/imported GIS layers
             self._clear_gis_layers()
+            # Clear the FEMA compliance overlay
+            self._clear_fema_overlay()
             # Reset parameters to defaults
             self._reset_parameters_to_defaults()
             self.update_status("New case started")
@@ -3415,6 +3434,7 @@ class SirenAnalysisApp(QMainWindow):
         self._clear_all_sirens()
         self._clear_contours()
         self._clear_gis_layers()
+        self._clear_fema_overlay()
 
         # Load parameters into GUI - one shared widget set now (see the
         # consolidated Calculation tab). Reads only the new flat key names;

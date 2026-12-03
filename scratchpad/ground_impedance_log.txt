@@ -1,0 +1,1536 @@
+
+######################################################################
+# SITE: ridge (Ridge_Craggy) - 35.68296, -82.46377
+######################################################################
+Loaded source levels for 'ASC_T-121': 22 frequency bands
+Siren 'Ridge_Craggy': 2 active frequency bands of 22
+Siren 'Ridge_Craggy' source levels: 121.0 dBC, 117.8 dBA
+Study Area calculated: LL=(-82.6, 35.5), UR=(-82.3, 35.8)
+
+ELEVATION: Fetching AOI_DEM_3DEP10m__-82.6000_35.5000__-82.3000_35.8000.tif...
+✅ Using cached elevation data: AOI_DEM_3DEP10m__-82.6000_35.5000__-82.3000_35.8000.tif
+   Loading elevation into memory...
+   ✅ Elevation loaded: (2925, 2716) (float32)
+✅ Loaded 31 NLCD impedance mappings (G (ISO9613))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP): (922, 922) (float32)
+   Impedance range: 0.00 - 0.00
+
+--- Study Area Initialized ---
+  > Elevation Source: USGS 3DEP 10m (direct API)
+  > Land Cover Source: NLCD 2021 30m (direct API)
+  > Lower Left: (-82.6, 35.5)
+  > Upper Right: (-82.3, 35.8)
+  > Loaded Rasters: ['ELV', 'IMP', 'NLCD']
+✅ Resolution: 10.00 meters
+✓ Frequency validation passed
+  Siren uses standard grid: [  63   80  100  125  160  200  250  315  400  500  630  800 1000 1250
+ 1600 2000 2500 3150 4000 5000 6300 8000] Hz
+
+======================================================================
+CALCULATION JOB INITIALIZED
+======================================================================
+  Sirens: 1
+  Model: ISO9613
+  Mode: individual
+  Frequencies: [  63.   80.  100.  125.  160.  200.  250.  315.  400.  500.  630.  800.
+ 1000. 1250. 1600. 2000. 2500. 3150. 4000. 5000. 6300. 8000.] Hz
+======================================================================
+
+[ridge/all_hard] impedance_preset in effect: all_hard
+
+--- ridge / ISO9613 / all_hard -> Cases/ground_impedance_study\ridge\ISO9613\all_hard ---
+
+======================================================================
+PROCESSING: Ridge_Craggy (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.5m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Ridge_Craggy
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/ground_impedance_study\ridge\ISO9613\all_hard\Ridge_Craggy_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 364444 to 370642 m (311 points)
+    Y range: 3946673 to 3952871 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 5 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 12 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 7 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 1 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 1 polygons
+
+  ✅ Wrote 5 features to Cases/ground_impedance_study\ridge\ISO9613\all_hard\Ridge_Craggy_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Ridge_Craggy: 5 features → Cases/ground_impedance_study\ridge\ISO9613\all_hard\Ridge_Craggy_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/ground_impedance_study\ridge\ISO9613\all_hard\calculation_metadata_d28fcc36.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+
+--- ridge / Nord2000 / all_hard -> Cases/ground_impedance_study\ridge\Nord2000\all_hard ---
+
+======================================================================
+PROCESSING: Ridge_Craggy (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.5m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+✅ Loaded 31 NLCD impedance mappings (Flow Resistivity (Rayls, Nord2000))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP_NORD2000): (922, 922) (float32)
+   Impedance range: 100000.00 - 100000.00
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Ridge_Craggy
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/ground_impedance_study\ridge\Nord2000\all_hard\Ridge_Craggy_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 364444 to 370642 m (311 points)
+    Y range: 3946673 to 3952871 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 19 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 2 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 2 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 10 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 20 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 3 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 3 polygons
+
+  ✅ Wrote 5 features to Cases/ground_impedance_study\ridge\Nord2000\all_hard\Ridge_Craggy_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Ridge_Craggy: 5 features → Cases/ground_impedance_study\ridge\Nord2000\all_hard\Ridge_Craggy_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/ground_impedance_study\ridge\Nord2000\all_hard\calculation_metadata_60790f44.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+Loaded source levels for 'ASC_T-121': 22 frequency bands
+Siren 'Ridge_Craggy': 2 active frequency bands of 22
+Siren 'Ridge_Craggy' source levels: 121.0 dBC, 117.8 dBA
+Study Area calculated: LL=(-82.6, 35.5), UR=(-82.3, 35.8)
+
+ELEVATION: Fetching AOI_DEM_3DEP10m__-82.6000_35.5000__-82.3000_35.8000.tif...
+✅ Using cached elevation data: AOI_DEM_3DEP10m__-82.6000_35.5000__-82.3000_35.8000.tif
+   Loading elevation into memory...
+   ✅ Elevation loaded: (2925, 2716) (float32)
+✅ Loaded 31 NLCD impedance mappings (G (ISO9613))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP): (922, 922) (float32)
+   Impedance range: 1.00 - 1.00
+
+--- Study Area Initialized ---
+  > Elevation Source: USGS 3DEP 10m (direct API)
+  > Land Cover Source: NLCD 2021 30m (direct API)
+  > Lower Left: (-82.6, 35.5)
+  > Upper Right: (-82.3, 35.8)
+  > Loaded Rasters: ['ELV', 'IMP', 'NLCD']
+✅ Resolution: 10.00 meters
+✓ Frequency validation passed
+  Siren uses standard grid: [  63   80  100  125  160  200  250  315  400  500  630  800 1000 1250
+ 1600 2000 2500 3150 4000 5000 6300 8000] Hz
+
+======================================================================
+CALCULATION JOB INITIALIZED
+======================================================================
+  Sirens: 1
+  Model: ISO9613
+  Mode: individual
+  Frequencies: [  63.   80.  100.  125.  160.  200.  250.  315.  400.  500.  630.  800.
+ 1000. 1250. 1600. 2000. 2500. 3150. 4000. 5000. 6300. 8000.] Hz
+======================================================================
+
+[ridge/all_soft] impedance_preset in effect: all_soft
+
+--- ridge / ISO9613 / all_soft -> Cases/ground_impedance_study\ridge\ISO9613\all_soft ---
+
+======================================================================
+PROCESSING: Ridge_Craggy (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.5m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Ridge_Craggy
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/ground_impedance_study\ridge\ISO9613\all_soft\Ridge_Craggy_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 364444 to 370642 m (311 points)
+    Y range: 3946673 to 3952871 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 5 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 9 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 7 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 1 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 1 polygons
+
+  ✅ Wrote 5 features to Cases/ground_impedance_study\ridge\ISO9613\all_soft\Ridge_Craggy_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Ridge_Craggy: 5 features → Cases/ground_impedance_study\ridge\ISO9613\all_soft\Ridge_Craggy_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/ground_impedance_study\ridge\ISO9613\all_soft\calculation_metadata_aa2c06c3.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+
+--- ridge / Nord2000 / all_soft -> Cases/ground_impedance_study\ridge\Nord2000\all_soft ---
+
+======================================================================
+PROCESSING: Ridge_Craggy (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.5m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+✅ Loaded 31 NLCD impedance mappings (Flow Resistivity (Rayls, Nord2000))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.6000_35.5000__-82.3000_35.8000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP_NORD2000): (922, 922) (float32)
+
+Pre-computing propagation paths:
+  Source: Ridge_Craggy
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Ridge_Craggy
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/ground_impedance_study\ridge\Nord2000\all_soft\Ridge_Craggy_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 364444 to 370642 m (311 points)
+    Y range: 3946673 to 3952871 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 11 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 8 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 7 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 2 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 2 polygons
+
+  ✅ Wrote 5 features to Cases/ground_impedance_study\ridge\Nord2000\all_soft\Ridge_Craggy_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Ridge_Craggy: 5 features → Cases/ground_impedance_study\ridge\Nord2000\all_soft\Ridge_Craggy_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/ground_impedance_study\ridge\Nord2000\all_soft\calculation_metadata_8e03616f.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+
+######################################################################
+# SITE: gentle (Gentle_Valley) - 35.54502, -82.65293
+######################################################################
+Loaded source levels for 'ASC_T-121': 22 frequency bands
+Siren 'Gentle_Valley': 2 active frequency bands of 22
+Siren 'Gentle_Valley' source levels: 121.0 dBC, 117.8 dBA
+Study Area calculated: LL=(-82.8, 35.4), UR=(-82.5, 35.7)
+
+ELEVATION: Fetching AOI_DEM_3DEP10m__-82.8000_35.4000__-82.5000_35.7000.tif...
+✅ Using cached elevation data: AOI_DEM_3DEP10m__-82.8000_35.4000__-82.5000_35.7000.tif
+   Loading elevation into memory...
+   ✅ Elevation loaded: (2928, 2720) (float32)
+✅ Loaded 31 NLCD impedance mappings (G (ISO9613))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.8000_35.4000__-82.5000_35.7000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.8000_35.4000__-82.5000_35.7000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP): (922, 922) (float32)
+   Impedance range: 0.00 - 0.00
+
+--- Study Area Initialized ---
+  > Elevation Source: USGS 3DEP 10m (direct API)
+  > Land Cover Source: NLCD 2021 30m (direct API)
+  > Lower Left: (-82.8, 35.4)
+  > Upper Right: (-82.5, 35.7)
+  > Loaded Rasters: ['ELV', 'IMP', 'NLCD']
+✅ Resolution: 10.00 meters
+✓ Frequency validation passed
+  Siren uses standard grid: [  63   80  100  125  160  200  250  315  400  500  630  800 1000 1250
+ 1600 2000 2500 3150 4000 5000 6300 8000] Hz
+
+======================================================================
+CALCULATION JOB INITIALIZED
+======================================================================
+  Sirens: 1
+  Model: ISO9613
+  Mode: individual
+  Frequencies: [  63.   80.  100.  125.  160.  200.  250.  315.  400.  500.  630.  800.
+ 1000. 1250. 1600. 2000. 2500. 3150. 4000. 5000. 6300. 8000.] Hz
+======================================================================
+
+[gentle/all_hard] impedance_preset in effect: all_hard
+
+--- gentle / ISO9613 / all_hard -> Cases/ground_impedance_study\gentle\ISO9613\all_hard ---
+
+======================================================================
+PROCESSING: Gentle_Valley (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Gentle_Valley
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.6m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+
+Pre-computing propagation paths:
+  Source: Gentle_Valley
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Gentle_Valley
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/ground_impedance_study\gentle\ISO9613\all_hard\Gentle_Valley_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 347068 to 353267 m (311 points)
+    Y range: 3931644 to 3937843 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 5 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 16 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 5 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 4 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 1 polygons
+
+  ✅ Wrote 5 features to Cases/ground_impedance_study\gentle\ISO9613\all_hard\Gentle_Valley_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Gentle_Valley: 5 features → Cases/ground_impedance_study\gentle\ISO9613\all_hard\Gentle_Valley_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/ground_impedance_study\gentle\ISO9613\all_hard\calculation_metadata_0c47d793.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+
+--- gentle / Nord2000 / all_hard -> Cases/ground_impedance_study\gentle\Nord2000\all_hard ---
+
+======================================================================
+PROCESSING: Gentle_Valley (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Gentle_Valley
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.6m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+✅ Loaded 31 NLCD impedance mappings (Flow Resistivity (Rayls, Nord2000))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.8000_35.4000__-82.5000_35.7000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.8000_35.4000__-82.5000_35.7000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP_NORD2000): (922, 922) (float32)
+   Impedance range: 100000.00 - 100000.00
+
+Pre-computing propagation paths:
+  Source: Gentle_Valley
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Gentle_Valley
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/ground_impedance_study\gentle\Nord2000\all_hard\Gentle_Valley_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 347068 to 353267 m (311 points)
+    Y range: 3931644 to 3937843 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 15 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 43 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 22 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 4 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 2 polygons
+
+  ✅ Wrote 5 features to Cases/ground_impedance_study\gentle\Nord2000\all_hard\Gentle_Valley_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Gentle_Valley: 5 features → Cases/ground_impedance_study\gentle\Nord2000\all_hard\Gentle_Valley_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/ground_impedance_study\gentle\Nord2000\all_hard\calculation_metadata_292b4a29.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+Loaded source levels for 'ASC_T-121': 22 frequency bands
+Siren 'Gentle_Valley': 2 active frequency bands of 22
+Siren 'Gentle_Valley' source levels: 121.0 dBC, 117.8 dBA
+Study Area calculated: LL=(-82.8, 35.4), UR=(-82.5, 35.7)
+
+ELEVATION: Fetching AOI_DEM_3DEP10m__-82.8000_35.4000__-82.5000_35.7000.tif...
+✅ Using cached elevation data: AOI_DEM_3DEP10m__-82.8000_35.4000__-82.5000_35.7000.tif
+   Loading elevation into memory...
+   ✅ Elevation loaded: (2928, 2720) (float32)
+✅ Loaded 31 NLCD impedance mappings (G (ISO9613))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.8000_35.4000__-82.5000_35.7000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.8000_35.4000__-82.5000_35.7000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP): (922, 922) (float32)
+   Impedance range: 1.00 - 1.00
+
+--- Study Area Initialized ---
+  > Elevation Source: USGS 3DEP 10m (direct API)
+  > Land Cover Source: NLCD 2021 30m (direct API)
+  > Lower Left: (-82.8, 35.4)
+  > Upper Right: (-82.5, 35.7)
+  > Loaded Rasters: ['ELV', 'IMP', 'NLCD']
+✅ Resolution: 10.00 meters
+✓ Frequency validation passed
+  Siren uses standard grid: [  63   80  100  125  160  200  250  315  400  500  630  800 1000 1250
+ 1600 2000 2500 3150 4000 5000 6300 8000] Hz
+
+======================================================================
+CALCULATION JOB INITIALIZED
+======================================================================
+  Sirens: 1
+  Model: ISO9613
+  Mode: individual
+  Frequencies: [  63.   80.  100.  125.  160.  200.  250.  315.  400.  500.  630.  800.
+ 1000. 1250. 1600. 2000. 2500. 3150. 4000. 5000. 6300. 8000.] Hz
+======================================================================
+
+[gentle/all_soft] impedance_preset in effect: all_soft
+
+--- gentle / ISO9613 / all_soft -> Cases/ground_impedance_study\gentle\ISO9613\all_soft ---
+
+======================================================================
+PROCESSING: Gentle_Valley (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Gentle_Valley
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.6m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+
+Pre-computing propagation paths:
+  Source: Gentle_Valley
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Gentle_Valley
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/ground_impedance_study\gentle\ISO9613\all_soft\Gentle_Valley_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 347068 to 353267 m (311 points)
+    Y range: 3931644 to 3937843 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 5 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 10 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 1 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 1 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 1 polygons
+
+  ✅ Wrote 5 features to Cases/ground_impedance_study\gentle\ISO9613\all_soft\Gentle_Valley_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Gentle_Valley: 5 features → Cases/ground_impedance_study\gentle\ISO9613\all_soft\Gentle_Valley_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/ground_impedance_study\gentle\ISO9613\all_soft\calculation_metadata_59c49de1.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+
+--- gentle / Nord2000 / all_soft -> Cases/ground_impedance_study\gentle\Nord2000\all_soft ---
+
+======================================================================
+PROCESSING: Gentle_Valley (Individual Mode)
+======================================================================
+
+  Creating polar grid...
+Created polar grid: 2,937 receivers
+  Created 2,937 grid receivers
+
+  Calculating acoustic levels...
+
+Pre-computing propagation paths:
+  Source: Gentle_Valley
+  Receivers: 2,937 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 99.8m - 3006.6m
+  Sampling terrain along paths...
+    ✅ Distance samples: (2937, 100)
+    ✅ Impedance samples: (2937, 100)
+    ✅ Elevation samples: (2937, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (2937, 22)
+    ✅ Atmospheric: (2937, 22)
+✅ Loaded 31 NLCD impedance mappings (Flow Resistivity (Rayls, Nord2000))
+
+IMPEDANCE: Fetching AOI_NLCD_LANDCOVER__-82.8000_35.4000__-82.5000_35.7000.tif...
+✅ Using cached NLCD data: AOI_NLCD_LANDCOVER__-82.8000_35.4000__-82.5000_35.7000.tif
+   Converting land cover to impedance values...
+   ✅ Impedance loaded (IMP_NORD2000): (922, 922) (float32)
+
+Pre-computing propagation paths:
+  Source: Gentle_Valley
+  Receivers: 1 points
+  Samples per path: 100
+  Active frequency bands: 2 of 22
+  Computing geometry...
+    Distance range: 30.4m - 30.4m
+  Sampling terrain along paths...
+    ✅ Distance samples: (1, 100)
+    ✅ Impedance samples: (1, 100)
+    ✅ Elevation samples: (1, 100)
+✅ Propagation paths ready
+
+  Computing universal attenuations...
+    ✅ Divergence: (1, 22)
+    ✅ Atmospheric: (1, 22)
+
+  ✓ Completed Gentle_Valley
+    Grid receivers: 2,937
+    Validation: 1
+    User receivers: 0
+
+======================================================================
+INDIVIDUAL MODE COMPLETE
+======================================================================
+  Total receivers calculated: 2,938
+======================================================================
+
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+
+======================================================================
+GENERATING CONTOURS
+======================================================================
+  Receivers: 2,937
+  Metric: dBC
+  Levels: [60, 70, 80, 90, 100]
+  Output: Cases/ground_impedance_study\gentle\Nord2000\all_soft\Gentle_Valley_dBC.geojson
+  Valid data points: 2,937
+
+  UTM Transformation:
+    Zone: 17N
+    CRS: +proj=utm +zone=17 +ellps=WGS84 +units=m +type=crs
+  Grid Dimensions:
+    X range: 347068 to 353267 m (311 points)
+    Y range: 3931644 to 3937843 m (311 points)
+    Grid shape: (311, 311)
+    Resolution: 20.0 m
+  Interpolation complete
+
+  Generating contours for 5 levels...
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 60 dB: 41 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 70 dB: 67 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 80 dB: 23 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 90 dB: 10 polygons
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Note: contour ring at nesting depth 0 has unexpected winding (CW) - using computed depth, not winding, to classify it.
+    Level 100 dB: 3 polygons
+
+  ✅ Wrote 5 features to Cases/ground_impedance_study\gentle\Nord2000\all_soft\Gentle_Valley_dBC.geojson
+  Generated 5 contour polygons
+======================================================================
+
+  ✓ Gentle_Valley: 5 features → Cases/ground_impedance_study\gentle\Nord2000\all_soft\Gentle_Valley_dBC.geojson
+
+  Generated 1 individual contour files
+
+======================================================================
+SAVING METADATA
+======================================================================
+  ✓ Metadata saved to: Cases/ground_impedance_study\gentle\Nord2000\all_soft\calculation_metadata_257c4f9b.json
+
+======================================================================
+SAVING 100FT VALIDATION REPORT
+======================================================================
+  ✓ Validation report saved to: helper_files\Received_Levels_100ft.csv
+
+======================================================================
+SAVING ANALYSIS POINT RESULTS
+======================================================================
+  No analysis point receivers with results - skipping report
+
+======================================================================
+CALCULATION COMPLETE
+======================================================================
+
+
+
+ALL RUNS COMPLETE

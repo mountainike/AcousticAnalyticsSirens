@@ -1556,6 +1556,45 @@ function importSirensFromCSV(jsonSirenList) {
 // ========================================
 
 /**
+ * Removes every FEMA compliance overlay layer/source currently on the map
+ * (both the compliant/green and non-compliant/gray layers) and resets the
+ * tracking array. Called before a fresh analysis is displayed - without
+ * this, a second FEMA run hit map.addSource() on IDs that still existed
+ * from the first run, threw inside displayFEMACompliant's try/catch, and
+ * silently left the stale first-run layers on the map forever - and
+ * nothing cleared them on "New Case"/"Open Case" either, which is exactly
+ * how green areas were surviving a scenario reset (Bruce, 2026-11-11).
+ */
+function clearFEMAOverlay() {
+    (window.femaOverlayLayers || []).forEach(layerInfo => {
+        removeContourLevelLayer(layerInfo.sourceId, layerInfo.fillLayerId, layerInfo.lineLayerId);
+    });
+    window.femaOverlayLayers = [];
+}
+
+/**
+ * Shows or hides the FEMA compliance overlay. sirenId selects which
+ * tracked layer(s) to affect - 'combined_compliant'/'combined_noncompliant'
+ * for just one, or 'all' (or omitted) for every tracked FEMA layer. The
+ * "Show FEMA Compliance Overlay" checkbox toggles 'all', since it's meant
+ * to control the compliant and non-compliant layers together as one unit.
+ */
+function toggleFEMAOverlay(sirenId, isVisible) {
+    if (!map) return;
+    const visibility = isVisible ? 'visible' : 'none';
+    const layers = window.femaOverlayLayers || [];
+    const targets = (!sirenId || sirenId === 'all')
+        ? layers
+        : layers.filter(layerInfo => layerInfo.sirenId === sirenId);
+
+    targets.forEach(layerInfo => {
+        map.setLayoutProperty(layerInfo.fillLayerId, 'visibility', visibility);
+        map.setLayoutProperty(layerInfo.lineLayerId, 'visibility', visibility);
+        layerInfo.visible = isVisible;
+    });
+}
+
+/**
  * Display FEMA compliant areas (for combined contours)
  * Called from Python after FEMA compliance analysis
  */
@@ -1571,7 +1610,7 @@ function displayFEMACompliant(geojsonString) {
     }
 
     console.log("Loading FEMA compliant areas for combined contour");
-    window.femaOverlayLayers = [];
+    clearFEMAOverlay();
     try {
         const geojsonData = JSON.parse(geojsonString);
 
