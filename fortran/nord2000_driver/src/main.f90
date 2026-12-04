@@ -10,7 +10,7 @@ program nord2000_driver
     interface
         integer function CallNord(nprof, dist, elev, imp, xyzsrc, xyzrec, &
                         nfreq, freq, u, t0, z0, dtdz, Cv2, Ct2, sdtdz, su, &
-                        tree_density, tree_radius, tree_height, attbnd)
+                        tree_density, tree_radius, tree_height, attbnd, model_type)
             !DEC$ ATTRIBUTES DLLIMPORT :: CallNord
             !DEC$ ATTRIBUTES ALIAS:'CALLNORD' :: CallNord
             integer, value :: nfreq, nprof
@@ -20,6 +20,10 @@ program nord2000_driver
             real*8, value :: Cv2, Ct2, sdtdz, su
             real*8, value :: tree_density, tree_radius, tree_height
             real, intent(out) :: attbnd(nfreq)
+            ! compro21's imldtype diagnostic - see CallNord.for's docblock
+            ! for the full decode table and caveats (value 2 is ambiguous
+            ! between two distinct cases; flat_mixed never sets it).
+            integer, intent(out) :: model_type
         end function CallNord
     end interface
 
@@ -44,7 +48,7 @@ program nord2000_driver
     real*8, allocatable :: dist(:), elev(:), imp(:)
     real, allocatable :: attbnd(:)
     real*8 :: xyzsrc(3), xyzrec(3)
-    integer :: rec_idx, i, ierr, in_unit, out_unit, deck_unit
+    integer :: rec_idx, i, ierr, in_unit, out_unit, deck_unit, model_type
     real*8 :: receiver_height_agl, bearing_deg
     real*8 :: wind_toward_deg, u_wind
     character(len=255) :: deck_file
@@ -98,9 +102,10 @@ program nord2000_driver
         ierr = CallNord(n_samples, dist, elev, imp, xyzsrc, xyzrec, &
                          nfreq, freq(1:nfreq), u_wind, t0, z0, dtdz, &
                          cv2, ct2, sdtdz, su, &
-                         tree_density, tree_radius, tree_height, attbnd)
+                         tree_density, tree_radius, tree_height, attbnd, model_type)
 
-        print *, 'receiver', rec_idx, ' nfreq=', nfreq, ' ierr=', ierr
+        print *, 'receiver', rec_idx, ' nfreq=', nfreq, ' ierr=', ierr, &
+                 ' model_type=', model_type
 
         write(out_unit) rec_idx, attbnd
     end do

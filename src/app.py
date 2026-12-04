@@ -2650,7 +2650,16 @@ class SirenAnalysisApp(QMainWindow):
                 # Generic GIS data - union into one region, prompt for a
                 # name and an optional single associated value (this is
                 # exactly the old Ambient Noise Region import flow).
-                geometry = unary_union(gdf.geometry.tolist())
+                # A single-feature file needs no merging - unary_union of a
+                # one-item list is a no-op in intent, but GEOS still
+                # renodes the whole geometry to compute that no-op, which
+                # can silently drop a hole sitting on a seam between two
+                # originally-separate source polygons (confirmed against a
+                # real merged multi-site KMZ: 12 holes in, 11 out, one
+                # erased near Middletown, DE - Bruce, 2026-10-29). Only
+                # union when there's actually more than one feature to merge.
+                geoms = gdf.geometry.tolist()
+                geometry = geoms[0] if len(geoms) == 1 else unary_union(geoms)
                 dialog = GISLayerValueDialog(self, default_name=default_name)
                 if dialog.exec() != QDialog.DialogCode.Accepted:
                     return
@@ -2699,9 +2708,17 @@ class SirenAnalysisApp(QMainWindow):
             QMessageBox.critical(self, "Error", f"Failed to read metadata file:\n{str(e)}")
             return
 
+        # Contour filenames are now stamped with this same run's id (see
+        # CalculationJob.execute()/_generate_contours()) specifically so
+        # this glob can scope to just this run's files - a blanket
+        # '*.geojson' would otherwise now pick up every run ever written to
+        # this shared folder, not only the one calculation_metadata_path
+        # belongs to.
         folder = os.path.dirname(metadata_path)
+        run_suffix = metadata.get('calculation_id', '')[:8]
+        pattern = f'*_{run_suffix}.geojson' if run_suffix else '*.geojson'
         candidate_files = [
-            p for p in glob.glob(os.path.join(folder, '*.geojson'))
+            p for p in glob.glob(os.path.join(folder, pattern))
             if 'fema' not in os.path.basename(p).lower()
         ]
 
